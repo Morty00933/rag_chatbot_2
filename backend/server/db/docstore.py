@@ -10,7 +10,7 @@ class LocalDocStore:
         os.makedirs(self.base_dir, exist_ok=True)
 
     def _chunk_path(self, chunk_id: str) -> str:
-        safe = chunk_id.replace("/", "_")
+        safe = chunk_id.replace("/", "_").replace("\\", "_")
         if os.name == "nt":
             safe = safe.replace(":", "_")
         return os.path.join(self.base_dir, f"{safe}.json")
@@ -39,3 +39,16 @@ class LocalDocStore:
             for fn in os.listdir(self.base_dir)
             if fn.endswith(".json") and fn.startswith(prefix)
         ]
+
+    def keys(self) -> List[str]:
+        return sorted(
+            name[:-5].replace("_", ":", 1) if os.name == "nt" else name[:-5]
+            for name in os.listdir(self.base_dir)
+            if name.endswith(".json")
+        )
+
+    def delete(self, chunk_id: str) -> None:
+        try:
+            os.remove(self._chunk_path(chunk_id))
+        except FileNotFoundError:
+            pass

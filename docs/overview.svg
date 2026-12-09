@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 480" width="860" height="480" font-family="Arial, sans-serif">
+<title>Фоновая индексация и хранение текста</title>
+<rect x="0" y="0" width="860" height="480" rx="0" fill="#122644"/>
+<text x="58" y="79" font-size="32" fill="#fff" font-weight="700">Как документ попадает в поиск</text>
+<rect x="54" y="145" width="166" height="116" rx="12" fill="#203c60"/>
+<text x="68" y="189" font-size="22" fill="#fff" font-weight="700">Загрузка</text>
+<text x="68" y="230" font-size="22" fill="#a7cfff" font-weight="500">FastAPI</text>
+<text x="220" y="210" font-size="28" fill="#bdd7f5" font-weight="500">→</text>
+<rect x="249" y="145" width="166" height="116" rx="12" fill="#203c60"/>
+<text x="263" y="189" font-size="22" fill="#fff" font-weight="700">Очередь</text>
+<text x="263" y="230" font-size="22" fill="#a7cfff" font-weight="500">Redis</text>
+<text x="415" y="210" font-size="28" fill="#bdd7f5" font-weight="500">→</text>
+<rect x="444" y="145" width="166" height="116" rx="12" fill="#203c60"/>
+<text x="458" y="189" font-size="22" fill="#fff" font-weight="700">Индексатор</text>
+<text x="458" y="230" font-size="22" fill="#a7cfff" font-weight="500">Celery</text>
+<text x="610" y="210" font-size="28" fill="#bdd7f5" font-weight="500">→</text>
+<rect x="639" y="145" width="166" height="116" rx="12" fill="#203c60"/>
+<text x="653" y="189" font-size="22" fill="#fff" font-weight="700">Векторы</text>
+<text x="653" y="230" font-size="22" fill="#a7cfff" font-weight="500">Qdrant</text>
+<path d="M527 261L527 309" stroke="#84d8ca" stroke-width="3" />
+<rect x="360" y="308" width="380" height="66" rx="12" fill="#194955"/>
+<text x="389" y="350" font-size="22" fill="#bdf1e7" font-weight="500">Текст и ссылки на фрагменты</text>
+<text x="58" y="425" font-size="22" fill="#bdd7f5" font-weight="500">Фоновая индексация   /   POST /ingest/jobs</text>
+</svg>

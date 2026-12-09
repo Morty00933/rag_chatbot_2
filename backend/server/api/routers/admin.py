@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from ...db import get_docstore
 from ...services.vectorstore import get_vectorstore
 from ...services.embeddings import get_embeddings
-from ...services.indexing import Indexer
+from ...services.indexing import Indexer, _to_point_id
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +19,7 @@ async def list_documents() -> dict[str, Any]:
     """List all known documents from the docstore."""
     docstore = get_docstore()
     try:
-        keys = docstore.keys() if hasattr(docstore, "keys") else []
+        keys = docstore.keys()
         # Group chunks by document_id
         documents: dict[int, dict[str, Any]] = {}
         for key in keys:
@@ -49,32 +49,15 @@ async def delete_document(document_id: int) -> dict[str, Any]:
     deleted_chunks = 0
 
     try:
-        # Find all chunk keys for this document
-        keys = docstore.keys() if hasattr(docstore, "keys") else []
-        chunk_ids_to_delete = []
-        for key in keys:
-            rec = docstore.get(key)
-            if not rec or not isinstance(rec, dict):
-                continue
-            meta = rec.get("meta") or {}
-            if meta.get("document_id") == document_id:
-                chunk_ids_to_delete.append(key)
-
+        chunk_ids_to_delete = docstore.list_by_document(document_id)
         if not chunk_ids_to_delete:
             raise HTTPException(404, f"Document {document_id} not found")
 
-        # Delete from docstore
+        # При недоступном индексе оставляем исходники для повторной попытки.
+        vs.delete([_to_point_id(cid) for cid in chunk_ids_to_delete])
         for cid in chunk_ids_to_delete:
-            if hasattr(docstore, "delete"):
-                docstore.delete(cid)
+            docstore.delete(cid)
             deleted_chunks += 1
-
-        # Delete from vector store if supported
-        if hasattr(vs, "delete"):
-            try:
-                vs.delete(chunk_ids_to_delete)
-            except Exception as exc:
-                logger.warning("Could not delete from vector store: %s", exc)
 
         logger.info("Deleted document %d (%d chunks)", document_id, deleted_chunks)
         return {
@@ -88,7 +71,7 @@ async def delete_document(document_id: int) -> dict[str, Any]:
         logger.error(
             "Failed to delete document %d: %s", document_id, exc, exc_info=True
         )
-        raise HTTPException(500, f"Failed to delete document: {exc}")
+        raise HTTPException(500, "Failed to delete document")
 
 
 @router.post("/reindex", tags=["admin"])
@@ -100,7 +83,7 @@ async def reindex() -> dict[str, bool | str | int]:
     indexer = Indexer(emb, vs)
 
     try:
-        keys = docstore.keys() if hasattr(docstore, "keys") else []
+        keys = docstore.keys()
         chunks = []
         metas = []
         for key in keys:
@@ -121,4 +104,4 @@ async def reindex() -> dict[str, bool | str | int]:
         return {"ok": True, "message": "reindex completed", "chunks": n}
     except Exception as exc:
         logger.error("Reindex failed: %s", exc, exc_info=True)
-        raise HTTPException(500, f"Reindex failed: {exc}")
+        raise HTTPException(500, "Reindex failed")

@@ -4,6 +4,14 @@
 
 [API](backend/server/api/routers/ingest.py) · [Задачи Celery](backend/server/tasks/ingest.py) · [Поиск](backend/server/services/retriever.py) · [Интерфейс React](frontend/src) · [Тесты](backend/tests)
 
+## Как проверить индекс
+
+![Схема фоновой индексации](docs/overview.svg)
+
+На локальном стенде загрузите текст через `POST /ingest`. В `GET /admin/documents` проверьте имя и число фрагментов. Повторный `POST /admin/reindex` сохраняет идентификаторы. После `DELETE /admin/documents/{document_id}` документ должен исчезнуть из списка и поиска.
+
+Сначала удаляются векторы. При отказе индекса исходный текст остаётся доступен для повторной попытки. [Тесты](backend/tests/test_jobs.py) используют локальный Qdrant и имитируют сбой. Административные маршруты должны быть доступны только в доверенной сети.
+
 ## Как проходит запрос
 
 ```mermaid

@@ -24,6 +24,11 @@ class InMemoryVectorStore(VectorStore):
         self._store: Dict[str, Tuple[List[float], Dict[str, Any]]] = {}
         self._lock = threading.Lock()
 
+    def delete(self, ids: List[str]) -> None:
+        with self._lock:
+            for point_id in ids:
+                self._store.pop(point_id, None)
+
     def upsert(
         self,
         ids: List[str],
@@ -72,6 +77,11 @@ class QdrantVS(VectorStore):
                 collection_name=self.collection,
                 vectors_config=VectorParams(size=self.dim, distance=Distance.COSINE),
             )
+
+    def delete(self, ids: List[str]) -> None:
+        self.client.delete(
+            collection_name=self.collection, points_selector=ids, wait=True
+        )
 
     def upsert(
         self,

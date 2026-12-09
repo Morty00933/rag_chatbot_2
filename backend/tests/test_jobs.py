@@ -99,6 +99,16 @@ def test_worker_indexes_searchable_chunks(monkeypatch, tmp_path):
     meta, _ = store.search(vector, 1)[0]
     assert int(meta["document_id"]) == doc_id
     assert db.get_docstore().get(meta["chunk_id"])["text"] == content
+    from server.api.routers import admin
+
+    monkeypatch.setattr(admin, "get_vectorstore", lambda: store)
+    assert (
+        client.get("/admin/documents").json()["documents"][0]["document_id"] == doc_id
+    )
+    assert client.post("/admin/reindex").json()["chunks"] == 1
+    assert client.delete(f"/admin/documents/{doc_id}").json()["deleted_chunks"] == 1
+    assert store.client.count("test", exact=True).count == 0
+    assert client.get("/admin/documents").json()["documents"] == []
     store.client.close()
 
 
@@ -121,3 +131,24 @@ def test_bad_files_never_indexed(monkeypatch, route, raw):
     monkeypatch.setattr(ingest, "index_document", unexpected)
     monkeypatch.setattr(index_upload, "apply_async", unexpected)
     assert client.post(route, files={"file": ("bad.txt", raw)}).status_code == 400
+
+
+def test_delete_can_be_retried(monkeypatch, tmp_path):
+    from server import db
+    from server.api.routers import admin
+
+    monkeypatch.setattr(db.settings, "DOCSTORE_PATH", str(tmp_path))
+    db.get_docstore().put("42:0", {"meta": {"document_id": 42}, "text": "test"})
+    store = admin.get_vectorstore()
+
+    def fail(ids):
+        raise RuntimeError("internal detail")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "delete", fail)
+        response = client.delete("/admin/documents/42")
+        assert response.status_code == 500
+        assert "internal detail" not in response.text
+        assert db.get_docstore().get("42:0")
+    assert client.delete("/admin/documents/42").status_code == 200
+    assert client.delete("/admin/documents/42").status_code == 404

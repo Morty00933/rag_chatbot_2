@@ -15,6 +15,9 @@ class LLM(ABC):
 
 class VectorStore(ABC):
     @abstractmethod
+    def delete(self, ids: List[str]) -> None: ...
+
+    @abstractmethod
     def upsert(
         self,
         ids: List[str],
