@@ -80,7 +80,9 @@ def get_system_instruction(
     return tpl.render(**vars).strip()
 
 
-def build_user_prompt(question: str, contexts: List[str], system_instruction: str) -> str:
+def build_user_prompt(
+    question: str, contexts: List[str], system_instruction: str
+) -> str:
     # Escape user input to prevent prompt injection via HTML/template chars
     safe_question = str(escape(question))
     ctx = "\n---\n".join(contexts)

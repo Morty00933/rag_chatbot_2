@@ -5,7 +5,15 @@ from server.main import app
 client = TestClient(app)
 
 
-def test_ingest_then_chat():
+def test_ingest_then_chat(monkeypatch, tmp_path):
+    from server.api.routers import chat
+    from server import db
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(db.settings, "DOCSTORE_PATH", str(tmp_path))
+    llm = AsyncMock()
+    llm.generate.return_value = "Qdrant"
+    monkeypatch.setattr(chat, "get_llm", lambda: llm)
     content = (
         "# Заголовок\n\n"
         "RAG система поддерживает гибридный поиск.\n"
@@ -27,3 +35,5 @@ def test_ingest_then_chat():
     resp = r2.json()
     assert isinstance(resp["references"], list)
     assert len(resp["references"]) > 0
+    assert "Qdrant" in llm.generate.await_args.args[0]
+    assert resp["references"][0]["filename"] == "kb.md"

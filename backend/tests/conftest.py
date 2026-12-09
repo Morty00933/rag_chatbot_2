@@ -1,4 +1,5 @@
 """Shared pytest fixtures for the RAG chatbot backend tests."""
+
 from __future__ import annotations
 
 import os
@@ -18,14 +19,17 @@ def _reset_singletons():
     yield
     # Reset embeddings singleton
     from server.services import embeddings as emb_mod
+
     emb_mod._embeddings_singleton = None
 
     # Reset vectorstore singleton
     from server.services import vectorstore as vs_mod
+
     vs_mod._vectorstore_singleton = None
 
     # Reset docstore singleton
     from server.db import reset_docstore
+
     reset_docstore()
 
 
@@ -43,6 +47,7 @@ def test_client():
 def embeddings():
     """Return a HashEmbeddings instance for tests."""
     from server.services.embeddings import HashEmbeddings, get_embeddings
+
     emb = get_embeddings()
     assert isinstance(emb, HashEmbeddings), "Tests must use HashEmbeddings"
     return emb
@@ -52,6 +57,7 @@ def embeddings():
 def vectorstore():
     """Return an InMemoryVectorStore for tests."""
     from server.services.vectorstore import InMemoryVectorStore, get_vectorstore
+
     vs = get_vectorstore()
     assert isinstance(vs, InMemoryVectorStore), "Tests must use InMemoryVectorStore"
     return vs

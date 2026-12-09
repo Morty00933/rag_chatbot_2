@@ -13,7 +13,7 @@ WORKDIR /app
 
 # Рантайм-библиотеки (нужны для sklearn и др. бинарных колёс)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgomp1 \
+    libgomp1 curl \
  && rm -rf /var/lib/apt/lists/*
 
 # 1) Копируем только requirements для стабильного кэша

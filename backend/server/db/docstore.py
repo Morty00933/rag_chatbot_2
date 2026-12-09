@@ -11,6 +11,8 @@ class LocalDocStore:
 
     def _chunk_path(self, chunk_id: str) -> str:
         safe = chunk_id.replace("/", "_")
+        if os.name == "nt":
+            safe = safe.replace(":", "_")
         return os.path.join(self.base_dir, f"{safe}.json")
 
     def put(self, chunk_id: str, record: Dict[str, Any]) -> None:
@@ -31,9 +33,9 @@ class LocalDocStore:
             self.put(cid, rec)
 
     def list_by_document(self, document_id: int) -> List[str]:
-        prefix = f"{document_id}:"
+        prefix = f"{document_id}_" if os.name == "nt" else f"{document_id}:"
         return [
-            fn[:-5]
+            fn[:-5].replace("_", ":", 1) if os.name == "nt" else fn[:-5]
             for fn in os.listdir(self.base_dir)
             if fn.endswith(".json") and fn.startswith(prefix)
         ]

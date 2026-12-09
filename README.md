@@ -1,167 +1,72 @@
 # RAG Chatbot
 
-Полнофункциональный Retrieval-Augmented Generation стек: FastAPI‑бэкенд с Celery‑воркером и Qdrant, фронтенд на React/Vite и docker-compose окружение с Ollama, Redis и стеком наблюдаемости (Prometheus + Grafana + Loki). Репозиторий можно использовать как готовую стартовую площадку для внутренних ассистентов и чат‑ботов поверх корпоративной базы знаний.
+Загрузите текстовый документ и задайте вопрос. Рядом с ответом видны имя файла и отрывки, по которым можно проверить вывод модели. В проекте есть два способа индексации. Веб-интерфейс ждёт результат, а для пакетной обработки API возвращает идентификатор фоновой задачи.
 
-## Кратко
+[API](backend/server/api/routers/ingest.py) · [Задачи Celery](backend/server/tasks/ingest.py) · [Поиск](backend/server/services/retriever.py) · [Интерфейс React](frontend/src) · [Тесты](backend/tests)
 
-- 🧠 **Бэкенд FastAPI + Celery**: ingestion, чат, гибридный ретривер, промпты и отдельный воркер для тяжёлых задач.
-- 📚 **Цепочка RAG**: Markdown‑осведомлённый сплиттер, docstore на диске, эмбеддинги SentenceTransformers и Qdrant векторка.
-- 💬 **Фронтенд Vite/React**: вкладки Chat/Upload, localStorage для истории диалога, прогресс‑бар загрузки.
-- 📦 **Docker-compose окружение**: API, воркер, фронтенд, Redis, Qdrant, Ollama, Prometheus, Grafana и Loki поднимаются одной командой.
-- 🛡️ **Готово к продакшену**: CORS, метрики Prometheus, логирование через Loki, заготовки под JWT и административные эндпоинты.
+## Как проходит запрос
 
-## Возможности
-
-- **Загрузка документов.** REST‑эндпоинт `/ingest` принимает текстовые файлы, разбивает их Markdown‑осведомлённым алгоритмом, сохраняет исходные чанки на диск и индексирует эмбеддинги в Qdrant.
-- **Диалог с цитированием.** Эндпоинт `/chat` выполняет гибридный ретривел, rerank, добавляет контексты в промпт и возвращает ссылки на первоисточники.
-- **Гибкая деградация.** Все тяжёлые зависимости инициализируются лениво: сервис стартует даже без скачанных моделей, а ошибки в reranker'е не ломают чат.
-- **Наблюдаемость.** API и Celery‑воркер экспортируют метрики Prometheus, docker-compose поднимает Grafana и Loki для дашбордов и логов.
-- **UI для пользователей.** Простое Vite‑приложение с вкладками «Chat/Upload», историей диалогов в localStorage и прогресс‑баром загрузок.
-
-## Структура репозитория
-
-```
-.
-├── backend/              # FastAPI, Celery, сервисы индексирования
-│   ├── server/api        # Роутеры /chat, /ingest, /health
-│   ├── server/services   # Embeddings, retriever, vector store, LLM, промпты
-│   ├── server/tasks      # Celery worker + метрики Prometheus
-│   └── tests             # Pytest-ы (интеграция и E2E)
-├── frontend/             # React/Vite интерфейс с Tailwind
-├── compose/              # Конфигурация Prometheus/Grafana/Loki
-├── docker-compose.yml    # Полное окружение (API, worker, frontend, Qdrant…)
-├── Makefile              # Шорткаты для docker compose
-├── sample.md             # Пример входного документа
-└── README.md
+```mermaid
+flowchart LR
+    UI[React] -->|POST /ingest| API[FastAPI]
+    Client[Клиент API] -->|POST /ingest/jobs| API
+    API --> Redis --> Worker[Celery]
+    Worker --> Index[Индексация]
+    API --> Index
+    Index --> Q[Qdrant]
+    Index --> D[Файлы с текстом]
+    UI -->|POST /chat| Search[Поиск и подготовка ответа]
+    Search --> Q
+    Search --> D
+    Search --> Ollama
 ```
 
-## Требования
+[Общий обработчик](backend/server/services/documents.py) разбирает Markdown и записывает фрагменты на диск. В Qdrant хранятся векторы и метаданные. Имя и содержимое файла определяют идентификатор документа. Повторная загрузка того же файла обновляет точки с теми же идентификаторами. Изменённый файл создаёт новый документ.
 
-- Docker 24+ и docker compose plugin
-- Make 4.x (необязательно, но упрощает запуск)
-- Node.js 20 (для локальной разработки фронтенда вне Docker)
-- Python 3.11 (для локальных запусков/тестов backend без контейнеров)
+[Обработчик чата](backend/server/api/routers/chat.py) находит кандидатов по векторам и читает исходный текст по идентификаторам. Если доступен CrossEncoder, он уточняет порядок кандидатов. Затем приложение передаёт контекст в Ollama и возвращает ответ с найденными фрагментами.
 
-## Быстрый старт (docker-compose)
+## Запуск на своём компьютере
 
-1. Скопируйте переменные окружения:
-   ```bash
-   cp .env.example .env  # создайте файл, если его нет
-   ```
-   Если `.env.example` отсутствует, создайте `.env` вручную (см. [Конфигурация](#конфигурация)).
-2. Поднимите базовые сервисы и скачайте модель Ollama:
-   ```bash
-   make base              # qdrant + redis + ollama
-   make pull-model        # скачает qwen2.5:3b в Ollama
-   ```
-3. Запустите остальное окружение (API, worker, frontend, мониторинг):
-   ```bash
-   make up
-   ```
-4. Откройте UI: <http://localhost:5173>. API доступно на <http://localhost:8010>, Prometheus — <http://localhost:9090>, Grafana — <http://localhost:3000>, Loki — <http://localhost:3100>.
-5. Остановить окружение: `make down`.
+Нужны Docker Compose, доступ к реестрам образов и интернет для первой загрузки моделей. Создайте локальный файл настроек из шаблона, если его ещё нет. В PowerShell используйте `Copy-Item .env.example .env`, в Bash — `cp -n .env.example .env`.
 
-> Команды `make up` и `make down` проксируют `docker compose up/down`. Можно запускать `docker compose up --build` напрямую, если make недоступен.
-
-## Локальная разработка без Docker
-
-### Backend (FastAPI + Celery)
-
-```bash
-cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn server.main:app --reload --port 8000
+```sh
+docker compose up -d --build redis qdrant ollama api worker frontend
+docker compose exec ollama ollama pull qwen2.5:3b
+docker compose ps
 ```
 
-Параллельно запустите Celery‑воркер:
+Откройте [интерфейс](http://localhost:5173) или [Swagger](http://localhost:8010/docs). Загрузите [sample.md](sample.md) и задайте вопрос по одному из его разделов. Проверьте текст цитаты в ответе. Для остановки выполните `docker compose down`. Фрагменты находятся в `backend/data/chunks`, а индексы и веса остаются в томах Docker.
 
-```bash
-celery -A server.tasks.worker.app worker -l info
+## Фоновая индексация
+
+```sh
+curl -F "file=@sample.md" http://localhost:8010/ingest/jobs
 ```
 
-> Вам понадобятся запущенные экземпляры Redis и Qdrant. Можно использовать контейнеры из `docker-compose` (`docker compose up qdrant redis`) либо управляемые сервисы.
+В Windows используйте `curl.exe`. При ответе HTTP 202 скопируйте поле `job_id` в запрос `GET /ingest/jobs/{job_id}` в Swagger. Дождитесь `SUCCESS` и проверьте число фрагментов в `chunks`. Статус `PENDING` возможен и для неизвестного либо устаревшего идентификатора. При `FAILURE` проверьте `docker compose logs worker`. Состояние очереди и результаты задач хранятся в Redis.
 
-### Frontend (React/Vite)
+| Запрос | Результат |
+| --- | --- |
+| `POST /ingest` | Загруженный файл обработан, возвращаются хеш и число фрагментов |
+| `POST /ingest/jobs` | Задача принята в очередь. Требуется общий Qdrant и доступ к одним файлам из API и worker |
+| `POST /chat` | Поле `question` в JSON. В ответе — `answer` и `references` |
+| `GET /health` | Доступность API. Готовность моделей проверяйте запросом к чату |
 
-```bash
+## Ограничения
+
+- Локальное демо рассчитано на учебные файлы UTF-8. Фрагменты короче 50 символов отбрасываются. PDF и изображения требуют отдельного извлечения текста.
+- Текст фонового задания проходит через Redis. Используйте доверенное окружение. У сервиса нет полноценного разграничения прав, административные маршруты нельзя открывать в интернет.
+- Запись на диск и в Qdrant происходит отдельно. При частичном сбое повторите загрузку исходного файла. Поисковые ссылки показывают контекст, достоверность ответа проверяет читатель.
+- Для настройки см. [.env.example](.env.example). По умолчанию используются MiniLM, Qdrant и Ollama. Можно отдельно запустить Prometheus, Grafana и Loki через Compose.
+
+## Проверки
+
+```sh
+python -m pip install -r backend/requirements.txt
+python -m pytest -q backend/tests
 cd frontend
-npm install
-npm run dev -- --host 0.0.0.0 --port 5173
+npm ci
+npm run build
 ```
 
-Настройки API‑базы берутся из `frontend/.env` или `VITE_API_BASE_URL` (по умолчанию `http://localhost:8010`).
-
-## Конфигурация
-
-Backend читает переменные окружения через `backend/server/core/config.py`. Основные параметры:
-
-| Переменная | Назначение | Значение по умолчанию |
-|------------|------------|------------------------|
-| `ENV` | режим (`dev`/`prod`) | `dev` |
-| `API_HOST`, `API_PORT` | адрес FastAPI | `0.0.0.0`, `8000` |
-| `CORS_ORIGINS` | разрешённые Origin-ы (через запятую) | `http://localhost:5173` |
-| `MAX_UPLOAD_MB` | лимит размера файла (MB) | `25` |
-| `JWT_SECRET`, `JWT_EXPIRES_MIN` | заготовка под JWT-аутентификацию | `change_me`, `60` |
-| `LLM_PROVIDER`, `LLM_MODEL` | источник и модель генерации (Ollama/OpenAI/HF) | `ollama`, `qwen2.5:3b` |
-| `OLLAMA_HOST` | адрес Ollama API | `http://ollama:11434` |
-| `OPENAI_API_KEY`, `HF_API_TOKEN` | ключи для альтернативных LLM | пусто |
-| `EMBED_PROVIDER`, `EMBED_MODEL`, `EMBED_DIM` | настройки эмбеддингов | `sbert`, `sentence-transformers/all-MiniLM-L6-v2`, `384` |
-| `VECTOR_BACKEND`, `QDRANT_URL`, `QDRANT_COLLECTION` | векторное хранилище | `qdrant`, `http://qdrant:6333`, `kb` |
-| `DB_URL` | URL базы SQLAlchemy (doc metadata) | `sqlite+aiosqlite:///./data/app.db` |
-| `DOCSTORE_PATH` | файловое хранилище чанков | `./data/chunks` |
-| `REDIS_URL` | брокер для Celery | `redis://redis:6379/0` |
-| `PROMETHEUS_ENABLED`, `API_METRICS_PATH`, `WORKER_METRICS_PORT` | метрики API/worker | `True`, `/metrics`, `8001` |
-
-Создайте `.env` на корне проекта и переопределите нужные значения.
-
-## API
-
-| Метод | Путь | Описание |
-|-------|------|----------|
-| `GET /health` | Проверка состояния сервиса (используется тестами и Prometheus). |
-| `POST /ingest` | Multipart‑загрузка файла (`file`). Возвращает `document_id`, `document_hash`, количество чанков. |
-| `POST /chat` | Тело `{ "question": string }`. Возвращает `answer` и массив `references` (id документа, имя файла, превью, счёт). |
-| `GET /metrics` | Метрики Prometheus FastAPI‑процесса (если включено). |
-| `GET /admin/reindex` | Заглушка (в планах полный административный API). |
-
-Документация Swagger/OpenAPI доступна по адресу <http://localhost:8010/docs>.
-
-## Поток индексации и поиска
-
-1. Пользователь загружает файл через UI или `POST /ingest`.
-2. `split_with_metadata` режет текст на чанки (Markdown‑осведомлённые, 800 символов, overlap 120) и обогащает их метаданными.
-3. Docstore (`backend/data/chunks`) сохраняет исходный текст, чтобы чат мог вытаскивать превью.
-4. `Indexer` получает эмбеддинги (SentenceTransformers) и апсертит данные в Qdrant.
-5. Во время запроса `/chat` `HybridRetriever` выполняет символьный и векторный поиск, reranker (CrossEncoder) сортирует результаты, и в промпт передаётся максимум 6 контекстов.
-6. `get_llm()` по умолчанию вызывает Ollama (Qwen2.5 3B) и возвращает ответ вместе с ссылками на источники.
-
-## Мониторинг и логи
-
-- **Prometheus** собирает `/metrics` из API и HTTP‑сервер воркера (`WORKER_METRICS_PORT`).
-- **Grafana** преднастроена на чтение данных Prometheus и Loki (дашборды в `compose/grafana`).
-- **Loki** собирает stdout/stderr контейнеров docker-compose, можно подключить к Grafana Explore.
-
-## Тесты
-
-Backend покрыт pytest‑ами для ingestion, поиска и E2E‑цепочки «загрузить файл → получить ответ с ссылками». Запуск:
-
-```bash
-cd backend
-pytest
-```
-
-## CI/CD
-
-GitHub Actions (файл [`.github/workflows/ci.yml`](.github/workflows/ci.yml)) автоматически запускается на push и pull request в `main` и состоит из двух параллельных задач:
-
-- **Backend lint & tests.** Настраивает Python 3.11, ставит `backend/requirements.txt`, затем выполняет `ruff check backend scripts`, `mypy backend/server` и `pytest backend/tests`, чтобы гарантировать стиль, статическую типизацию и зелёные тесты.
-- **Frontend build.** Разворачивает Node.js 20, выполняет `npm ci` и `npm run build` в каталоге `frontend`, проверяя, что клиентская часть успешно компилируется.
-
-## Полезные советы
-
-- Для экспериментов используйте `sample.md` / `test.md` — это готовые документы для индексации.
-- Логи Celery и API легко посмотреть через `make logs`.
-- Если нужно сменить модель Ollama, обновите `LLM_MODEL` в `.env` и выполните `curl -X POST http://localhost:11434/api/pull -d '{"name":"<model>"}'`.
-- Значение `MAX_UPLOAD_MB` пока не принудительно проверяется на сервере, но UI подсказывает пользователям про оптимальные размеры файлов.
-
+[Проверка очереди](backend/tests/test_jobs.py) подменяет отправку в брокер и отдельно исполняет задачу с локальным Qdrant в памяти. [Проверка цитат](backend/tests/test_e2e_ingest_chat.py) использует тестовую генерацию ответа. Для проверки реальной очереди и модели используйте сценарий с Docker выше.

@@ -34,7 +34,9 @@ def _get_reranker() -> "CrossEncoderReranker | None":
         try:
             from ...services.reranker import CrossEncoderReranker
 
-            _reranker = CrossEncoderReranker(model_name="cross-encoder/ms-marco-MiniLM-L-6-v2")
+            _reranker = CrossEncoderReranker(
+                model_name="cross-encoder/ms-marco-MiniLM-L-6-v2"
+            )
         except Exception as exc:
             logger.warning("Reranker unavailable, using base ordering: %s", exc)
             _reranker = None
@@ -51,7 +53,13 @@ def _normalize_candidate(c: Any) -> Tuple[str, Dict[str, Any], float]:
         return str(chunk_id), (payload or {}), float(score or 0.0)
 
     if isinstance(c, dict):
-        cid = c.get("id") or c.get("chunk_id") or c.get("point_id") or c.get("uuid") or "unknown"
+        cid = (
+            c.get("id")
+            or c.get("chunk_id")
+            or c.get("point_id")
+            or c.get("uuid")
+            or "unknown"
+        )
         payload = c.get("payload") or {}
         score = c.get("score") or 0.0
         return str(cid), payload, float(score)
@@ -91,9 +99,11 @@ def _collect_contexts_and_refs(
         except (TypeError, ValueError):
             doc_id = 0
         # Try chunk_index first (from ingest metadata), fall back to chunk_ord
-        chunk_ord = int((meta or {}).get("chunk_index", (meta or {}).get("chunk_ord", 0)))
+        chunk_ord = int(
+            (meta or {}).get("chunk_index", (meta or {}).get("chunk_ord", 0))
+        )
 
-        safe_text = text[:settings.MAX_CTX_LEN]
+        safe_text = text[: settings.MAX_CTX_LEN]
         contexts.append(safe_text)
         refs.append(
             Reference(
@@ -118,7 +128,9 @@ async def chat(req: ChatRequest) -> ChatResponse:
     final_k = req.top_k or settings.FINAL_K
 
     # 1) Hybrid retrieval
-    retriever = HybridRetriever(get_embeddings(), get_vectorstore(), top_pool=settings.TOP_POOL)
+    retriever = HybridRetriever(
+        get_embeddings(), get_vectorstore(), top_pool=settings.TOP_POOL
+    )
     try:
         first_hits = retriever.search(q, top_k=settings.FIRST_K)
     except Exception as exc:
@@ -137,7 +149,9 @@ async def chat(req: ChatRequest) -> ChatResponse:
         try:
             answer = await get_llm().generate(prompt)
         except Exception as exc:
-            logger.error("LLM generation failed (no-context path): %s", exc, exc_info=True)
+            logger.error(
+                "LLM generation failed (no-context path): %s", exc, exc_info=True
+            )
             answer = ""
         answer = (answer or "").strip() or "I don't know"
         return ChatResponse(answer=answer, references=[])

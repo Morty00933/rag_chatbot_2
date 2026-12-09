@@ -77,11 +77,17 @@ async def delete_document(document_id: int) -> dict[str, Any]:
                 logger.warning("Could not delete from vector store: %s", exc)
 
         logger.info("Deleted document %d (%d chunks)", document_id, deleted_chunks)
-        return {"ok": True, "document_id": document_id, "deleted_chunks": deleted_chunks}
+        return {
+            "ok": True,
+            "document_id": document_id,
+            "deleted_chunks": deleted_chunks,
+        }
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Failed to delete document %d: %s", document_id, exc, exc_info=True)
+        logger.error(
+            "Failed to delete document %d: %s", document_id, exc, exc_info=True
+        )
         raise HTTPException(500, f"Failed to delete document: {exc}")
 
 

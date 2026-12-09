@@ -1,16 +1,16 @@
 from __future__ import annotations
 import hashlib
 import logging
-from typing import Dict, List, Tuple
+from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+from kombu.exceptions import OperationalError
+from redis.exceptions import RedisError
 
-from ...services.embeddings import get_embeddings
-from ...services.vectorstore import get_vectorstore
-from ...services.indexing import Indexer
-from ...services.chunking import split_with_metadata
-from ...db import get_docstore
+from ...services.documents import EmptyDocument, index_document
+from ...tasks.ingest import index_upload
 from ...core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,12 @@ def _stable_document_id(filename: str, document_hash: str) -> int:
 
 @router.post("", response_model=IngestResponse, tags=["ingest"])
 async def ingest_file(file: UploadFile = File(...)) -> IngestResponse:
-    content_bytes = await file.read()
+    content_bytes = await read_upload(file)
+    return await run_in_threadpool(process, file, content_bytes)
+
+
+async def read_upload(file: UploadFile) -> bytes:
+    content_bytes = await file.read(settings.MAX_UPLOAD_MB * 1024 * 1024 + 1)
     if not content_bytes:
         raise HTTPException(400, "Empty file")
 
@@ -50,6 +55,10 @@ async def ingest_file(file: UploadFile = File(...)) -> IngestResponse:
             f"(max {settings.MAX_UPLOAD_MB} MB)",
         )
 
+    return content_bytes
+
+
+def process(file: UploadFile, content_bytes: bytes) -> IngestResponse:
     try:
         text = content_bytes.decode("utf-8", errors="replace")
         if "\ufffd" in text:
@@ -68,49 +77,12 @@ async def ingest_file(file: UploadFile = File(...)) -> IngestResponse:
 
     document_id = _stable_document_id(filename, document_hash)
 
-    rich_chunks = split_with_metadata(
-        text=text,
-        filename=file.filename,
-        document_id=document_id,
-        chunk_size=800,
-        overlap=120,
-        strip_html=True,
-        markdown_aware=True,
-    )
-    if not rich_chunks:
-        raise HTTPException(400, "No chunks produced")
-
-    chunks: List[str] = []
-    metas: List[Dict[str, object]] = []
-    items_for_store: List[Tuple[str, Dict[str, object]]] = []
-
-    chunk_total = len(rich_chunks)
-
-    for idx, rc in enumerate(rich_chunks):
-        cid = f"{document_id}:{idx}"
-        meta = {
-            "chunk_id": cid,
-            "chunk_index": idx,
-            "filename": filename,
-            "document_id": document_id,
-            "document_sha256": document_hash,
-            "document_size": document_size,
-            "chunk_total": chunk_total,
-            "content_type": content_type,
-            "heading": rc.get("heading", ""),
-            "level": rc.get("level", "0"),
-            "span": rc.get("span", [0, 0]),
-        }
-        metas.append(meta)
-        chunks.append(rc["text"])
-        items_for_store.append((cid, {"meta": meta, "text": rc["text"]}))
-
-    # Persist raw texts
-    get_docstore().bulk_put(items_for_store)
-
-    # Upsert into vector store
-    indexer = Indexer(get_embeddings(), get_vectorstore())
-    n = indexer.upsert_chunks(chunks, metas)
+    try:
+        n = index_document(
+            document_id, filename, text, document_hash, document_size, content_type
+        )
+    except EmptyDocument as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     return IngestResponse(
         ok=True,
@@ -119,3 +91,42 @@ async def ingest_file(file: UploadFile = File(...)) -> IngestResponse:
         filename=filename,
         chunks=n,
     )
+
+
+@router.post("/jobs", status_code=202, tags=["ingest"])
+async def enqueue(file: UploadFile = File(...)) -> dict[str, str]:
+    if settings.VECTOR_BACKEND.lower() != "qdrant":
+        raise HTTPException(503, "Background indexing requires Qdrant")
+    raw = await read_upload(file)
+    digest = hashlib.sha256(raw).hexdigest()
+    filename = file.filename or ""
+    args = (
+        _stable_document_id(filename, digest),
+        filename,
+        raw.decode("utf-8", "replace"),
+        digest,
+        len(raw),
+        file.content_type or "application/octet-stream",
+    )
+    try:
+        job = await run_in_threadpool(
+            index_upload.apply_async,
+            args=args,
+            retry=False,
+            argsrepr="(document omitted)",
+        )
+    except (OperationalError, RedisError) as exc:
+        raise HTTPException(503, "Indexing queue unavailable") from exc
+    return {"job_id": job.id}
+
+
+@router.get("/jobs/{job_id}", tags=["ingest"])
+def progress(job_id: UUID) -> dict[str, str | int]:
+    try:
+        job = index_upload.AsyncResult(str(job_id))
+        state = job.state
+        if state == "SUCCESS":
+            return {"state": state, "chunks": job.result["chunks"]}
+        return {"state": state}
+    except (OperationalError, RedisError) as exc:
+        raise HTTPException(503, "Job status unavailable") from exc

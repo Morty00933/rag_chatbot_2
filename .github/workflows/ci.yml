@@ -26,7 +26,7 @@ jobs:
       - name: Install dependencies
         run: |
           uv pip install --system -r backend/requirements.txt
-          uv pip install --system black ruff==0.6.5 mypy==1.11.1
+          uv pip install --system black==26.12.0 ruff==0.6.5 mypy==1.11.1
 
       - name: Ruff
         run: ruff check backend scripts

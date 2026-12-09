@@ -30,7 +30,9 @@ def heartbeat_loop() -> None:
 
 
 def start_metrics_server() -> None:
-    uvicorn.run(app, host="0.0.0.0", port=settings.WORKER_METRICS_PORT, log_level="warning")
+    uvicorn.run(
+        app, host="0.0.0.0", port=settings.WORKER_METRICS_PORT, log_level="warning"
+    )
 
 
 def start_celery() -> None:

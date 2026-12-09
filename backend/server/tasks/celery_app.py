@@ -4,6 +4,7 @@ from ..core.config import settings
 
 celery_app = Celery(
     "rag",
+    include=["server.tasks.ingest"],
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
 )

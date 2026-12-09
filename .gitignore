@@ -45,3 +45,9 @@ hf_cache/
 .coverage
 htmlcov/
 pytest_cache/
+.env
+frontend/.env
+
+.mypy_cache/
+.ruff_cache/
+frontend/*.tsbuildinfo

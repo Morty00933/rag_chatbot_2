@@ -70,6 +70,8 @@ api_latency_hist = Histogram(
 def _normalize_route(path: str) -> str:
     """Replace dynamic path segments with placeholder and strip query params."""
     path = path.split("?")[0]
+    if path.startswith("/ingest/jobs/"):
+        return "/ingest/jobs/:id"
     path = _DYNAMIC_PATH_RE.sub("/:id", path)
     return path
 
@@ -79,7 +81,7 @@ async def metrics_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
     start = time.perf_counter()
-    response: Response
+    response: Response | None = None
     try:
         response = await call_next(request)
         return response

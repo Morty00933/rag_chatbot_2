@@ -12,9 +12,9 @@ from ..core.config import settings
 
 try:  # pragma: no cover - module availability depends on environment
     from sentence_transformers import SentenceTransformer
+
     _HAS_SENTENCE_TRANSFORMERS = True
 except Exception:  # noqa: BLE001 - we intentionally swallow import issues here
-    SentenceTransformer = Any  # только для аннотаций/IDE
     _HAS_SENTENCE_TRANSFORMERS = False
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,10 @@ class SbertEmbeddings(Embeddings):
         global _sbert_cache
         if not _HAS_SENTENCE_TRANSFORMERS:
             raise RuntimeError("sentence-transformers is unavailable")
-        if _sbert_cache is not None and getattr(_sbert_cache, "_model_card", None) == model_name:
+        if (
+            _sbert_cache is not None
+            and getattr(_sbert_cache, "_model_card", None) == model_name
+        ):
             self.model = _sbert_cache
         else:
             model = SentenceTransformer(model_name)
