@@ -1,6 +1,5 @@
 from __future__ import annotations
 import hashlib
-import logging
 from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -12,8 +11,6 @@ from redis.exceptions import RedisError
 from ...services.documents import EmptyDocument, index_document
 from ...tasks.ingest import index_upload
 from ...core.config import settings
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -58,16 +55,18 @@ async def read_upload(file: UploadFile) -> bytes:
     return content_bytes
 
 
-def process(file: UploadFile, content_bytes: bytes) -> IngestResponse:
+def decode_text(raw: bytes) -> str:
     try:
-        text = content_bytes.decode("utf-8", errors="replace")
-        if "\ufffd" in text:
-            logger.warning(
-                "File %s contains non-UTF-8 bytes (replaced with U+FFFD)",
-                file.filename,
-            )
-    except Exception as e:
-        raise HTTPException(400, f"Decode error: {e}")
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(400, "Expected UTF-8 text") from exc
+    if "\x00" in text or not text.strip():
+        raise HTTPException(400, "Expected non-empty text without null bytes")
+    return text
+
+
+def process(file: UploadFile, content_bytes: bytes) -> IngestResponse:
+    text = decode_text(content_bytes)
 
     document_hash = hashlib.sha256(content_bytes).hexdigest()
     document_size = len(content_bytes)
@@ -103,7 +102,7 @@ async def enqueue(file: UploadFile = File(...)) -> dict[str, str]:
     args = (
         _stable_document_id(filename, digest),
         filename,
-        raw.decode("utf-8", "replace"),
+        decode_text(raw),
         digest,
         len(raw),
         file.content_type or "application/octet-stream",

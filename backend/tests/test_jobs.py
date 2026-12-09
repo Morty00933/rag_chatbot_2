@@ -92,6 +92,9 @@ def test_worker_indexes_searchable_chunks(monkeypatch, tmp_path):
         throw=True,
     )
     assert result.result == {"chunks": 1}
+    # Повторная доставка той же задачи не дублирует фрагменты.
+    index_upload.run(doc_id, "sample.md", content, digest, len(content), "text/plain")
+    assert store.client.count("test", exact=True).count == 1
     vector = documents.get_embeddings().embed(["sample"])[0]
     meta, _ = store.search(vector, 1)[0]
     assert int(meta["document_id"]) == doc_id
@@ -106,3 +109,15 @@ def test_metrics_preserve_exception(monkeypatch):
     monkeypatch.setattr(ingest, "index_document", fail)
     with pytest.raises(RuntimeError, match="index unavailable"):
         client.post("/ingest", files=files)
+
+
+@pytest.mark.parametrize("route", ["/ingest", "/ingest/jobs"])
+@pytest.mark.parametrize("raw", [bytes([255]) * 60, bytes(60), b" " * 60])
+def test_bad_files_never_indexed(monkeypatch, route, raw):
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid upload reached index or broker")
+
+    monkeypatch.setattr(ingest.settings, "VECTOR_BACKEND", "qdrant")
+    monkeypatch.setattr(ingest, "index_document", unexpected)
+    monkeypatch.setattr(index_upload, "apply_async", unexpected)
+    assert client.post(route, files={"file": ("bad.txt", raw)}).status_code == 400
