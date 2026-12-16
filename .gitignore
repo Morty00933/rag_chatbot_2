@@ -10,6 +10,8 @@ venv/
 # Node/Vite
 frontend/node_modules/
 frontend/dist/
+frontend/dist-demo/
+frontend/dist-check/
 frontend/.vite/
 
 # IDE/OS

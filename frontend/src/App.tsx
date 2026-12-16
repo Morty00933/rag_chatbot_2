@@ -1,45 +1,34 @@
-import React, { useEffect, useState } from 'react';
-import Chat from './components/Chat';
-import Upload from './components/Upload';
+import { useState } from 'react'
+import type { Client } from './types'
+import Chat from './components/Chat'
+import Upload from './components/Upload'
 
-export default function App() {
-  const [tab, setTab] = useState<'chat'|'upload'>(() => {
-    if (typeof window === 'undefined') {
-      return 'chat';
+function initialTab() {
+  try { return window.localStorage.getItem('rag-ui-tab') === 'upload' } catch { return false }
+}
+
+export default function App({client, demo}: {client: Client, demo: boolean}) {
+  const [library,setLibrary] = useState(() => !demo && initialTab())
+  const [uploading,setUploading] = useState(false)
+  function open(value: boolean) {
+    setLibrary(value)
+    if (!demo) {
+      try { window.localStorage.setItem('rag-ui-tab', value ? 'upload' : 'chat') } catch { /* Optional preference */ }
     }
-    const stored = window.localStorage.getItem('rag-ui-tab');
-    return stored === 'upload' ? 'upload' : 'chat';
-  });
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('rag-ui-tab', tab);
-    }
-  }, [tab]);
-
-  return (
-    <div className="max-w-4xl mx-auto p-6">
-      <h1 className="text-2xl font-bold mb-4">RAG Chatbot</h1>
-      <div className="flex gap-2 mb-6">
-        <button
-          className={`px-3 py-1 rounded ${tab==='chat'?'bg-blue-600 text-white':'bg-slate-200'}`}
-          onClick={()=>setTab('chat')}
-        >
-          Chat
-        </button>
-        <button
-          className={`px-3 py-1 rounded ${tab==='upload'?'bg-blue-600 text-white':'bg-slate-200'}`}
-          onClick={()=>setTab('upload')}
-        >
-          Upload
-        </button>
-      </div>
-      <div className={tab === 'chat' ? '' : 'hidden'}>
-        <Chat/>
-      </div>
-      <div className={tab === 'upload' ? '' : 'hidden'}>
-        <Upload/>
-      </div>
-    </div>
-  );
+  }
+  return <div className="shell">
+    <header>
+      <h1><svg aria-hidden="true" width="31" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round">
+        <path d="M2 9l14-6 14 6-14 6zM2 16l14 6 14-6M2 23l14 6 14-6"/>
+      </svg>RAG Chatbot</h1>
+      <nav aria-label="Разделы">
+        <button disabled={uploading} aria-pressed={!library} onClick={() => open(false)}>Диалог</button>
+        <button aria-pressed={library} onClick={() => open(true)}>Документы</button>
+      </nav>
+      <span className="mode">{demo ? 'Демо · Поиск по словам' : 'Поиск по документам · API'}</span>
+      <button className="primary" onClick={() => open(true)}>＋ Загрузить файл</button>
+    </header>
+    <div hidden={library}><Chat client={client} demo={demo} openLibrary={() => open(true)}/></div>
+    {library && <Upload client={client} demo={demo} close={() => open(false)} onBusy={setUploading}/>}
+  </div>
 }

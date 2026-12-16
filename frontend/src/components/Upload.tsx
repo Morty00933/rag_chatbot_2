@@ -1,132 +1,72 @@
-import React, { useState } from 'react';
-import { api } from '../api/client';
+import { useEffect, useRef, useState } from 'react'
+import type { Client, SourceDocument } from '../types'
 
-type UploadError = {
-  message: string;
-  hints: string[];
-};
+export default function Upload({client, demo, close, onBusy}: {
+  client: Client, demo: boolean, close: () => void, onBusy: (busy: boolean) => void
+}) {
+  const [docs, setDocs] = useState<SourceDocument[]>([])
+  const [query, setQuery] = useState('')
+  const [loading,setLoading] = useState(false)
+  const [listError, setListError] = useState('')
+  const [error,setError] = useState('')
+  const [progress,setProgress] = useState<number|null>(null)
+  const [saved,setSaved] = useState<SourceDocument>()
+  const [file,setFile] = useState<File>()
+  const input = useRef<HTMLInputElement>(null)
+  const [revision, refresh] = useState(0)
 
-export default function Upload(){
-  const [file, setFile] = useState<File|null>(null);
-  const [res, setRes] = useState('');
-  const [err, setErr] = useState<UploadError|null>(null);
-  const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState<number|null>(null);
+  useEffect(() => {
+    let current = true
+    setLoading(true)
+    setListError('')
+    client.documents()
+      .then(rows => { if (current) setDocs(rows) })
+      .catch(e => { if (current) setListError(e.message) })
+      .finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
+  }, [revision, client])
 
-  const resetResult = () => {
-    setRes('');
-    setErr(null);
-    setProgress(null);
-  };
-
-  const send = async ()=>{
-    if(!file || loading) return;
-    setLoading(true);
-    setErr(null);
-    setProgress(0);
+  async function send() {
+    if (!file || progress !== null) return
+    onBusy(true)
+    setProgress(0)
+    setError('')
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const { data } = await api.post('/ingest', fd, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: (evt) => {
-          if (!evt) return;
-          const total = evt.total ?? file.size;
-          if (!total) return;
-          const percent = Math.min(100, Math.round((evt.loaded / total) * 100));
-          setProgress(percent);
-        }
-      });
-      setProgress(100);
-      setRes(JSON.stringify(data, null, 2));
-    } catch (e:any){
-      const status = e?.response?.status as number | undefined;
-      const detail = e?.response?.data?.detail;
-      const detailText = Array.isArray(detail) ? JSON.stringify(detail, null, 2) : detail;
-      const baseMessage = status ? `Ошибка загрузки (HTTP ${status})` : 'Ошибка загрузки';
-      const message = detailText ? `${baseMessage}: ${detailText}` : (e?.message || baseMessage);
-
-      const hints: string[] = [];
-      if (status === 400) {
-        hints.push('Убедитесь, что файл не пустой и содержит текст в кодировке UTF-8.');
-      }
-      if (status === 413) {
-        hints.push('Размер файла слишком большой. Разделите документ на части и попробуйте снова.');
-      }
-      if (status === 415) {
-        hints.push('Проверьте формат файла. Поддерживаются текстовые форматы (TXT, MD, JSON и пр.).');
-      }
-      if (file && file.size > 10 * 1024 * 1024) {
-        hints.push('Для больших файлов загрузка может занимать время — попробуйте уменьшить размер файла.');
-      }
-      if (!hints.length) {
-        hints.push('Повторите попытку позже или проверьте лог-файлы сервера.');
-      }
-
-      setErr({ message, hints });
-      setRes('');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      <div className="space-y-2">
-        <input
-          type="file"
-          onChange={e=>{
-            setFile(e.target.files?.[0] ?? null);
-            resetResult();
-          }}
-        />
-        {file && (
-          <div className="text-sm text-slate-600">
-            Выбран файл: <span className="font-medium">{file.name}</span>
-          </div>
-        )}
+      const row = await client.upload(file,setProgress)
+      setSaved(row)
+      setFile(undefined)
+      if (input.current) input.current.value = ''
+      setQuery('')
+      refresh(x => x+1)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Ошибка загрузки. Проверьте файл и повторите попытку.')
+    } finally { setProgress(null); onBusy(false) }
+  }
+  const matches = docs.filter(doc => doc.filename.toLowerCase().includes(query.trim().toLowerCase()))
+  return <main className="desk library">
+    <section className="workspace">
+      <h2>База знаний</h2>
+      <input type="search" placeholder="Поиск по имени файла" aria-label="Поиск по имени файла" value={query} onChange={e => setQuery(e.target.value)}/>
+      {loading ? <p role="status">Загружаю список…</p> : listError ? <div role="alert">{listError} <button className="link" onClick={() => refresh(x=>x+1)}>Повторить</button></div>
+        : !matches.length ? <p>{docs.length ? 'Совпадений нет.' : 'Добавьте первый документ.'}</p> :
+          <table><thead><tr><th>Документ</th><th>Фрагменты</th></tr></thead>
+            <tbody>{matches.map(({filename,chunks},i) => <tr key={i}><td>{filename}</td><td>{chunks}</td></tr>)}</tbody>
+          </table>}
+      <button className="link" disabled={progress !== null} onClick={close}>← К диалогу</button>
+    </section>
+    <section className="reader">
+      <div className="paper">
+        <h2>Добавить документ</h2>
+        <p>Текстовый файл в UTF-8, от 50 символов. {demo ? 'До 256 КБ. Документ остаётся в памяти вкладки до перезагрузки.' : 'Файл будет отправлен на сервер для индексации.'}</p>
+        <input ref={input} aria-label="Выберите файл" type="file" disabled={progress !== null} onChange={e => {
+          setFile(e.target.files?.[0]); setError(''); setSaved(undefined)
+        }}/>
+        <button className="primary" disabled={!file || progress !== null} onClick={send}>Добавить в поиск</button>
+        {progress !== null && <p role="status">{progress === 100 ? 'Индексация…' : 'Загрузка ' + progress + '%'}</p>}
+        {error && <p role="alert">{error}</p>}
+        {saved && <div role="status"><p>{saved.filename} · Фрагментов в индексе — {saved.chunks}</p>
+          <button className="link" onClick={close}>Задать вопрос →</button></div>}
       </div>
-      <button
-        onClick={send}
-        disabled={loading || !file}
-        className={`px-4 py-2 rounded ${loading ? 'bg-slate-400' : 'bg-blue-600 hover:bg-blue-700'} text-white disabled:opacity-60`}
-      >
-        {loading ? 'Загружаю…' : 'Загрузить'}
-      </button>
-
-      {progress !== null && (
-        <div>
-          <div className="flex justify-between text-sm text-slate-600 mb-1">
-            <span>Прогресс загрузки</span>
-            <span>{progress}%</span>
-          </div>
-          <div className="h-2 w-full bg-slate-200 rounded">
-            <div
-              className="h-2 bg-blue-600 rounded"
-              style={{ width: `${progress}%`, transition: 'width 0.2s ease-in-out' }}
-            />
-          </div>
-        </div>
-      )}
-
-      {err && (
-        <div className="bg-red-50 border border-red-200 text-red-700 rounded p-3 space-y-2">
-          <div className="font-semibold">{err.message}</div>
-          {err.hints.length > 0 && (
-            <ul className="list-disc pl-5 space-y-1 text-sm text-red-600">
-              {err.hints.map((hint, idx) => (
-                <li key={idx}>{hint}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      {res && (
-        <pre className="bg-white p-3 rounded shadow text-sm whitespace-pre-wrap overflow-auto max-h-96">
-          {res}
-        </pre>
-      )}
-    </div>
-  );
+    </section>
+  </main>
 }
