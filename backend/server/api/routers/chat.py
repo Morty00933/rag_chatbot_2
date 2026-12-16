@@ -118,7 +118,12 @@ def _collect_contexts_and_refs(
     return contexts, refs
 
 
-@router.post("/chat", response_model=ChatResponse, tags=["chat"])
+@router.post(
+    "/chat",
+    response_model=ChatResponse,
+    response_model_exclude_none=True,
+    tags=["chat"],
+)
 async def chat(req: ChatRequest) -> ChatResponse:
     q = (req.question or "").strip()
     if not q:
@@ -128,35 +133,26 @@ async def chat(req: ChatRequest) -> ChatResponse:
     final_k = req.top_k or settings.FINAL_K
 
     # 1) Hybrid retrieval
-    retriever = HybridRetriever(
-        get_embeddings(), get_vectorstore(), top_pool=settings.TOP_POOL
-    )
     try:
+        retriever = HybridRetriever(
+            get_embeddings(), get_vectorstore(), top_pool=settings.TOP_POOL
+        )
         first_hits = retriever.search(q, top_k=settings.FIRST_K)
+        contexts_raw, refs_raw = _collect_contexts_and_refs(
+            first_hits, max_ctx=len(first_hits)
+        )
     except Exception as exc:
-        logger.error("Retriever search failed: %s", exc, exc_info=True)
-        first_hits = []
+        logger.exception("Could not retrieve chat context")
+        raise HTTPException(503, "Поиск по документам недоступен.") from exc
 
-    # 2) Collect contexts and references
-    contexts_raw, refs_raw = _collect_contexts_and_refs(
-        first_hits, max_ctx=len(first_hits) or settings.FIRST_K
-    )
-
-    # No contexts — honest fallback
     if not contexts_raw:
-        sys_instr = get_system_instruction()
-        prompt = build_user_prompt(q, [], sys_instr)
-        try:
-            answer = await get_llm().generate(prompt)
-        except Exception as exc:
-            logger.error(
-                "LLM generation failed (no-context path): %s", exc, exc_info=True
-            )
-            answer = ""
-        answer = (answer or "").strip() or "I don't know"
-        return ChatResponse(answer=answer, references=[])
+        if first_hits:
+            raise HTTPException(503, "Не удалось прочитать найденные фрагменты.")
+        return ChatResponse(
+            answer="Попробуйте изменить вопрос или загрузить документ.", references=[]
+        )
 
-    # 3) Reranking attempt
+    # 2) Reranking attempt
     order = list(range(len(contexts_raw)))
     rr = _get_reranker()
     if rr is not None:
@@ -169,15 +165,20 @@ async def chat(req: ChatRequest) -> ChatResponse:
     k = min(final_k, len(order))
     contexts = [contexts_raw[i] for i in order[:k]]
     refs = [refs_raw[i] for i in order[:k]]
+    if req.include_context:
+        for ref, text in zip(refs, contexts):
+            ref.context = text
 
-    # 4) System instruction + generate
+    # 3) System instruction + generate
     sys_instr = get_system_instruction()
     prompt = build_user_prompt(q, contexts, sys_instr)
     try:
         answer = await get_llm().generate(prompt)
     except Exception as exc:
-        logger.error("LLM generation failed: %s", exc, exc_info=True)
-        answer = ""
-    answer = (answer or "").strip() or "I don't know"
+        logger.exception("LLM generation failed")
+        raise HTTPException(502, "Не удалось получить ответ модели.") from exc
+    answer = (answer or "").strip()
+    if not answer:
+        raise HTTPException(502, "Модель вернула пустой ответ.")
 
     return ChatResponse(answer=answer, references=refs)

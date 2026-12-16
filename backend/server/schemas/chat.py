@@ -1,5 +1,5 @@
 from typing import List
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Reference(BaseModel):
@@ -8,11 +8,13 @@ class Reference(BaseModel):
     score: float
     chunk_ord: int
     preview: str
+    context: str | None = None
 
 
 class ChatRequest(BaseModel):
     question: str
-    top_k: int = 6
+    top_k: int = Field(default=6, ge=0)
+    include_context: bool = False
 
 
 class ChatResponse(BaseModel):

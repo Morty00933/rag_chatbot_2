@@ -1,7 +1,7 @@
 from __future__ import annotations
 import logging
 from functools import lru_cache
-from pydantic import model_validator
+from pydantic import PositiveInt, model_validator
 from pydantic_settings import BaseSettings
 
 logger = logging.getLogger(__name__)
@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     # --- Chat / retrieval ---
     TOP_POOL: int = 24
     FIRST_K: int = 12
-    FINAL_K: int = 6
+    FINAL_K: PositiveInt = 6
     MAX_CTX_LEN: int = 4000
 
     # --- Telemetry ---

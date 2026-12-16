@@ -85,5 +85,5 @@ def build_user_prompt(
 ) -> str:
     # Escape user input to prevent prompt injection via HTML/template chars
     safe_question = str(escape(question))
-    ctx = "\n---\n".join(contexts)
+    ctx = "\n---\n".join(f"[{i}] {text}" for i, text in enumerate(contexts, 1))
     return f"{system_instruction}\n\nВопрос: {safe_question}\n\nКонтекстные фрагменты:\n{ctx}\n\nОтвет:"

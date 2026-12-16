@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { isAxiosError } from 'axios'
 import { api } from '../api/client'
 import type { ChatResponse } from '../types'
 
@@ -24,7 +25,7 @@ const loadHistory = (): ConversationEntry[] => {
     if (!Array.isArray(parsed)) return []
     return parsed.map((item) => ({
       ...item,
-      references: item.references ?? []
+      references: Array.isArray(item.references) ? item.references : []
     })) as ConversationEntry[]
   } catch (error) {
     console.warn('Не удалось восстановить историю чата', error)
@@ -35,10 +36,59 @@ const loadHistory = (): ConversationEntry[] => {
 const persistHistory = (history: ConversationEntry[]) => {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(history))
+    // Keep extended passages out of browser history.
+    const snapshot = JSON.stringify(history, (key, value) => key === 'context' ? undefined : value)
+    window.localStorage.setItem(HISTORY_KEY, snapshot)
   } catch (error) {
     console.warn('Не удалось сохранить историю чата', error)
   }
+}
+
+export function Sources({ references }: Pick<ChatResponse, 'references'>) {
+  if (!references.length) {
+    return <p className="text-sm text-slate-600">Поиск не нашёл фрагментов для ответа.</p>
+  }
+
+  return (
+    <section className="rounded bg-slate-50 p-3 text-sm text-slate-700" aria-label="Источники">
+      <h2 className="font-semibold mb-2">Источники</h2>
+      <ol className="divide-y divide-slate-200">
+        {references.map((ref, index) => {
+          const filename = ref.filename?.trim()
+          const preview = ref.preview || ''
+          const expanded = ref.context && ref.context.length > preview.length
+          return (
+            <li key={index} className="py-2 [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap gap-x-2 items-baseline">
+                <span className="font-semibold">
+                  [{index + 1}] {filename && filename !== 'unknown' ? filename : 'Имя файла неизвестно'}
+                </span>
+                <span className="text-xs text-slate-600">
+                  {Number.isInteger(ref.chunk_ord) && ref.chunk_ord >= 0 && `Фрагмент №${ref.chunk_ord + 1}`}
+                  {Number.isFinite(ref.score) && ` · Оценка поиска ${ref.score.toFixed(3)}`}
+                </span>
+              </div>
+              {expanded ? (
+                <details className="group mt-1">
+                  <summary className="cursor-pointer text-blue-700">
+                    <span className="group-open:hidden">Показать весь фрагмент</span>
+                    <span className="hidden group-open:inline">Свернуть фрагмент</span>
+                    <span className="block text-slate-700 group-open:hidden">{preview}…</span>
+                  </summary>
+                  <blockquote className="whitespace-pre-wrap mt-1">{ref.context}</blockquote>
+                </details>
+              ) : (
+                <>
+                  {!ref.context && <p className="text-xs text-slate-600">Доступно только превью</p>}
+                  <blockquote className="whitespace-pre-wrap mt-1">{ref.context || preview || 'Текст недоступен'}</blockquote>
+                </>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  )
 }
 
 export default function Chat() {
@@ -67,15 +117,17 @@ export default function Chat() {
     ]))
     setQ('')
     try {
-      const { data } = await api.post<ChatResponse>('/chat', { question, top_k: 6 })
+      const { data } = await api.post<ChatResponse>('/chat', { question, top_k: 6, include_context: true })
       setHistory(prev => prev.map(item => item.id === entryId ? {
         ...item,
         answer: data.answer ?? '',
         references: data.references ?? [],
         status: 'success'
       } : item))
-    } catch (e: any) {
-      const message = e?.response?.data?.detail || e?.message || 'Ошибка запроса'
+    } catch (e) {
+      const detail = isAxiosError(e) ? e.response?.data?.detail : undefined
+      const message = typeof detail === 'string' && detail.trim()
+        ? detail : 'Не удалось получить ответ. Проверьте подключение и повторите вопрос.'
       setHistory(prev => prev.map(item => item.id === entryId ? {
         ...item,
         status: 'error',
@@ -87,7 +139,6 @@ export default function Chat() {
   }
 
   const hasHistory = history.length > 0
-  const lastEntry = useMemo(() => history[history.length - 1], [history])
 
   return (
     <div className="space-y-6">
@@ -95,7 +146,7 @@ export default function Chat() {
         <input
           value={q}
           onChange={e=>setQ(e.target.value)}
-          className="border px-3 py-2 flex-1 rounded"
+          className="border px-3 py-2 min-w-0 flex-1 rounded"
           placeholder="Задайте вопрос..."
           onKeyDown={e => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -122,7 +173,7 @@ export default function Chat() {
       {hasHistory && (
         <div className="space-y-4">
           {history.map(entry => (
-            <div key={entry.id} className="bg-white rounded shadow">
+            <div key={entry.id} className="bg-white rounded shadow [overflow-wrap:anywhere]">
               <div className="border-b border-slate-100 px-4 py-3">
                 <div className="text-xs uppercase tracking-wide text-slate-400">Вы</div>
                 <div className="text-slate-800 whitespace-pre-wrap">{entry.question}</div>
@@ -133,34 +184,17 @@ export default function Chat() {
                   <div className="text-slate-500">Мыслю…</div>
                 )}
                 {entry.status === 'error' && (
-                  <div className="text-red-600">{entry.errorMessage}</div>
+                  <div role="alert" className="text-red-600">{entry.errorMessage}</div>
                 )}
                 {entry.status === 'success' && (
-                  <div className="whitespace-pre-wrap text-slate-800">{entry.answer || 'Ответ пустой.'}</div>
-                )}
-
-                {entry.references && entry.references.length > 0 && (
-                  <div className="bg-slate-50 rounded p-3">
-                    <div className="font-medium text-sm text-slate-600 mb-2">Ссылки</div>
-                    <ul className="list-disc pl-5 space-y-1 text-sm text-slate-600">
-                      {entry.references.map((r, i) => (
-                        <li key={`${entry.id}-${i}`}>
-                          <span className="text-slate-500">[{r.chunk_ord}]</span> {r.preview.slice(0, 160)}...{' '}
-                          <span className="text-slate-400">({r.score.toFixed(3)})</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                  <>
+                    <div className="whitespace-pre-wrap text-slate-800">{entry.answer || 'Ответ пустой.'}</div>
+                    <Sources references={entry.references} />
+                  </>
                 )}
               </div>
             </div>
           ))}
-        </div>
-      )}
-
-      {lastEntry?.status === 'error' && (
-        <div className="text-sm text-red-600">
-          Последний запрос завершился с ошибкой. Проверьте сообщение выше.
         </div>
       )}
     </div>

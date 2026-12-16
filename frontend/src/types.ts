@@ -4,6 +4,7 @@ export type Reference = {
   score: number;
   chunk_ord: number;
   preview: string;
+  context?: string;
 };
 
 export type ChatResponse = {
