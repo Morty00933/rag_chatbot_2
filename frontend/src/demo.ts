@@ -29,10 +29,10 @@ export const samples = [
 type DocumentText = typeof samples[number]
 
 const ignored = new Set('как где когда что кто какие какой какую для мне мой про надо нужно после при это или какой сколько день можно будет'.split(' '))
-function terms(value: string) {
+function terms(value: string, exact = false) {
   return [...new Set((value.toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\d]+/gu) || [])
     .filter(word => word.length >= 3 && !ignored.has(word))
-    .map(word => word.length >= 5 ? word.slice(0, 5) : word))]
+    .map(word => !exact && word.length >= 5 ? word.slice(0, 5) : word))]
 }
 
 export function chunks(text: string) {
@@ -56,8 +56,8 @@ export function chunks(text: string) {
   return blocks
 }
 
-export function search(question: string, library: DocumentText[]): ChatResponse {
-  const query = terms(question)
+export function search(question: string, library: DocumentText[], exact = false): ChatResponse {
+  const query = terms(question, exact)
   const ranked: Reference[] = []
   library.forEach(({text, filename}, document_id) => {
     chunks(text).forEach((context, chunk_ord) => {
@@ -65,7 +65,7 @@ export function search(question: string, library: DocumentText[]): ChatResponse 
       for (const line of context.split('\n')) {
         if (/^(?:#{1,6}\s|\d+\.\s)/.test(line) && line.length < 45 && context.includes('\n')) continue
         for (const sentence of line.split(/(?<=[.!?])\s+/)) {
-          const words = terms(sentence)
+          const words = terms(sentence, exact)
           const matches = query.filter(t => words.includes(t)).length
           if (matches > 0 && matches / query.length > score) {
             passage = sentence.trim()
@@ -80,6 +80,29 @@ export function search(question: string, library: DocumentText[]): ChatResponse 
   return {
     answer: references.length ? references[0].passage + ' [1]' : 'В документах нет подходящей цитаты. Уточните ключевые слова или добавьте файл.',
     references,
+  }
+}
+
+// Fixed relevance judgements for the question, not the ranking from the retriever.
+export const cases: [string, string][] = [
+  [examples[0], 'Командировки.md'], [examples[1], 'Отпуска.md'],
+  [examples[2], 'Расходы.txt'], [examples[3], 'Обучение.txt'],
+  ['Какими билетами подтвердить проезд?', 'Расходы.txt'],
+  ['Согласование отпуска', 'Отпуска.md'],
+  ['Кому передать конспекты?', 'Обучение.txt'],
+  ['Как получить деньги за такси?', 'Расходы.txt'],
+]
+
+export function benchmark(exact: boolean) {
+  const rows = cases.map(([question,expected]) => {
+    const sources = search(question, samples, exact).references
+    const rank = sources.findIndex(s=>s.filename===expected)+1
+    return {question,expected,rank,found:sources[0]?.filename}
+  })
+  return {
+    rows,
+    hits: rows.filter(r=>r.rank===1).length,
+    mrr: rows.reduce((sum,r)=>sum+(r.rank ? 1/r.rank : 0),0)/rows.length,
   }
 }
 

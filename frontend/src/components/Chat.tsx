@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react'
 import type { ChatEntry, Client, Reference } from '../types'
 import { examples, search, samples } from '../demo'
+import { Generation, Recall } from './Experiments'
 
 const HISTORY_KEY = 'rag-ui-chat-history'
 
@@ -130,9 +131,11 @@ export default function Chat({client,demo,openLibrary}: {client: Client, demo: b
               </button>)}
           </div>}
           <button className="copy" onClick={copyAnswer}>{copy || 'Скопировать ответ'}</button>
+          {demo && entry.references.length>0 && <Generation key={entry.id} entry={entry}/>}
         </>}
       </div>
       <div className="composer">
+        {demo && <Recall/>}
         {demo && <div className="examples">{examples.filter(q=>q !== entry?.question).map(question =>
           <button key={question} disabled={pending} onClick={()=>ask(question)}>{question}</button>)}</div>}
         <form onSubmit={e=>{e.preventDefault(); ask(q)}}>
@@ -141,7 +144,7 @@ export default function Chat({client,demo,openLibrary}: {client: Client, demo: b
             onKeyDown={e=>{ if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){ e.preventDefault(); ask(q) } }}/>
           <button className="primary" aria-label="Спросить" disabled={!q.trim() || pending}>↑</button>
         </form>
-        <div className="note">{demo ? 'Локальный поиск по словам без LLM. Данные хранятся до перезагрузки.' : 'Вопросы, ответы и превью сохраняются в этом браузере.'}</div>
+        <div className="note">{demo ? 'Поиск на устройстве. Документы и история очищаются при перезагрузке.' : 'Вопросы, ответы и превью сохраняются в этом браузере.'}</div>
       </div>
     </section>
     <div className="source-pane" tabIndex={-1} ref={reader}>

@@ -1,6 +1,46 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { createDemo, search, samples, examples, chunks } = require('../dist-check/demo.js')
+const { createDemo, search, samples, examples, chunks, benchmark } = require('../dist-check/demo.js')
+
+test('Qwen worker only selects existing sources, can abstain and reports download errors', async()=>{
+  const source = require('node:fs').readFileSync('src/generation-worker.js','utf8')
+  const execute = new Function('self','runtime',source.replace('await import(/* @vite-ignore */ url)','await runtime()'))
+  async function run(choice) {
+    const messages=[]
+    const self={postMessage:m=>messages.push(m)}
+    const model = async (prompt,options)=>{
+      const logits={data:Float32Array.from([1,2,3,4,5])}
+      options.logits_processor[0]([],logits)
+      assert.deepEqual([...logits.data],[1,2,3,-Infinity,-Infinity])
+      return [{generated_text:[{content:Array.isArray(choice) ? choice.shift() : choice}]}]
+    }
+    model.tokenizer={encode:s=>[Number(s)]}
+    execute(self,async()=>{
+      if(choice===null) throw Error('offline')
+      return {pipeline:async()=>model,env:{backends:{onnx:{wasm:{}}}}}
+    })
+    await self.onmessage({data:{question:'Кто?',sources:['А','Б']}})
+    return messages.at(-1)
+  }
+  assert.deepEqual(await run(['2','1']),{choice:2})
+  assert.match((await run('1')).error,/перестановке цитат/)
+  assert.match((await run(['1','0'])).error,/перестановке цитат/)
+  assert.deepEqual(await run('0'),{choice:0})
+  for(const s of ['3','2 придуманный ответ','']) assert.match((await run(s)).error,/Ответ получить не удалось/)
+  assert.match((await run(null)).error,/Модель не загрузилась/)
+})
+
+test('Fixed primary-source labels cover both retrieval methods including misses',()=>{
+  const a=benchmark(true), b=benchmark(false)
+  assert.equal(a.rows.length,8)
+  assert.equal(a.hits,5)
+  assert.equal(b.hits,6)
+  assert.equal(a.mrr,5/8)
+  assert.equal(b.mrr,6/8)
+  assert.equal(a.rows[4].rank,0)
+  assert.equal(b.rows[4].rank,1)
+  assert.equal(b.rows.at(-1).rank,0)
+})
 
 test('each example quotes a source in the correct file', () => {
   const sources = ['Командировки.md','Отпуска.md','Расходы.txt','Обучение.txt']
