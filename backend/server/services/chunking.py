@@ -1,7 +1,7 @@
 from __future__ import annotations
 import html
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 try:
     import tiktoken
@@ -9,7 +9,7 @@ try:
     _ENC = tiktoken.get_encoding("cl100k_base")
 
     def _encode(txt: str) -> List[int]:
-        return _ENC.encode(txt)
+        return _ENC.encode_ordinary(txt)
 
     def _decode(tokens: List[int]) -> str:
         return _ENC.decode(tokens)
@@ -112,7 +112,9 @@ def _pack_by_tokens(
         if not frag:
             continue
         pos = source.index(frag, end)
-        cost = len(_encode(frag))
+        # Do not tokenize a multi-megabyte line as one word. Long candidates
+        # are split into bounded windows below, including their separators.
+        cost = len(_encode(frag)) if len(frag) <= chunk_size * 4 else chunk_size + 1
         if size and size + cost > chunk_size:
             chunks.append((start, end))
             if last_size <= overlap and last_size + cost <= chunk_size:
@@ -126,7 +128,64 @@ def _pack_by_tokens(
         size += cost
     if end > start:
         chunks.append((start, end))
-    return chunks
+    spans: List[Tuple[int, int]] = []
+    for start, end in chunks:
+        # Keep the optional repeated sentence only when both chunks fit it.
+        # A long separator may have split the preceding chunk mid-sentence.
+        if (
+            spans
+            and start < spans[-1][1]
+            and (
+                start <= spans[-1][0]
+                or end - start > 4 * chunk_size
+                or len(_encode(source[start:end])) > chunk_size
+            )
+        ):
+            start = spans[-1][1]
+        spans.extend(_bounded_spans(source, start, end, chunk_size))
+    return spans
+
+
+def _bounded_spans(
+    source: str, start: int, end: int, limit: int
+) -> Iterator[Tuple[int, int]]:
+    """Check actual source slices. Delimiters can consume tokens too."""
+    while start < end:
+        while start < end and source[start].isspace():
+            start += 1
+        if start == end:
+            break
+
+        stop = min(end, start + 4 * limit)
+        if len(_encode(source[start:stop])) > limit:
+            # Search only within this window and only at Unicode boundaries.
+            # A BPE token can end in the middle of a UTF-8 character.
+            low, high = start, stop
+            while low + 1 < high:
+                mid = (low + high) // 2
+                if len(_encode(source[start:mid])) <= limit:
+                    low = mid
+                else:
+                    high = mid
+            stop = low
+            if stop == start:
+                raise ValueError("chunk_size cannot fit a single character")
+
+        if stop < end and not source[stop].isspace():
+            # Prefer a complete word without creating a tiny leading chunk.
+            for pos in range(stop - 1, (start + stop) // 2, -1):
+                if source[pos].isspace():
+                    stop = pos
+                    break
+        # Re-check after trimming: tokenization of a prefix may change.
+        while stop > start and (
+            source[stop - 1].isspace() or len(_encode(source[start:stop])) > limit
+        ):
+            stop -= 1
+        if stop == start:
+            raise ValueError("chunk_size cannot fit a single character")
+        yield start, stop
+        start = stop
 
 
 def split_with_metadata(
@@ -141,6 +200,8 @@ def split_with_metadata(
     if not text or not isinstance(text, str):
         return []
 
+    if chunk_size < 1 or overlap < 0:
+        raise ValueError("chunk_size must be positive and overlap non-negative")
     if strip_html:
         text = _strip_html(text)
         text = _normalize_ws(text)
@@ -168,8 +229,7 @@ def split_with_metadata(
             else:
                 sentences.extend(_split_sentences(p))
 
-        packed = _pack_by_tokens(section_text, sentences, chunk_size, overlap)
-        for start, end in packed:
+        for start, end in _pack_by_tokens(section_text, sentences, chunk_size, overlap):
             all_chunks.append(
                 {
                     "text": section_text[start:end],
@@ -183,17 +243,7 @@ def split_with_metadata(
                 }
             )
 
-    cleaned = []
-    for c in all_chunks:
-        t = c["text"].strip()
-        if not t:
-            continue
-        if len(t) < 50:
-            continue
-        c["text"] = t
-        cleaned.append(c)
-
-    return cleaned
+    return all_chunks
 
 
 def split_text(

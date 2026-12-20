@@ -106,3 +106,84 @@ def test_original_offsets_survive_markdown_and_repeated_sentences(
         excerpts.append(row["text"])
     assert any("вступление" in s for s in excerpts)
     assert any("<номер>\r\n- Пункт &amp;" in s for s in excerpts)
+
+
+def test_short_markdown_sections_survive_upload_and_replay(monkeypatch, tmp_path):
+    from server import db
+
+    client = _client(monkeypatch, tmp_path)
+    sample = (
+        "# Лимит\nЗа такси до 700 рублей.\n\n"
+        "# Доставка\nОтчёт оформите не позднее пяти рабочих дней после получения заказа."
+        "\n\n# Телефон\n123"
+    )
+    doc = _ingest(client, "limits.md", sample.encode(), "text/markdown")
+    assert _ingest(client, "limits.md", sample.encode(), "text/markdown") == doc
+    store = db.get_docstore()
+    assert doc["chunks"] == len(store.list_by_document(doc["document_id"])) == 3
+    rows = [store.get(f"{doc['document_id']}:{i}") for i in range(3)]
+    assert [row["text"] for row in rows] == sample.split("\n\n")
+    assert [row["meta"]["heading"] for row in rows] == ["Лимит", "Доставка", "Телефон"]
+    for row in rows:
+        start, end = row["meta"]["span"]
+        assert row["text"] == sample[start:end]
+
+
+@pytest.mark.parametrize(
+    "source,limit",
+    [
+        ("Лимит 42 рубля\n" * 1000, 800),
+        ("Привет🚀汉字" * 200, 21),
+        ("# Адрес\r\n" + "- город\r\n" * 80 + "- <|endoftext|>", 12),
+        ("  Одна строка.\n\n\n\n   Ещё строка." * 45, 15),
+        ("Документ. " + " " * 7500 + "После разрыва.", 15),
+        ("A" * 10000, 25),
+    ],
+    ids=["report", "unicode", "list", "newlines", "spaces", "long-word"],
+)
+def test_token_limit_preserves_every_word_in_order(source, limit):
+    from server.services.chunking import _encode, split_with_metadata
+
+    rows = split_with_metadata(source, strip_html=False, chunk_size=limit, overlap=0)
+    assert len(rows) > 1
+    cursor = 0
+    for row in rows:
+        start, end = row["span"]
+        assert cursor <= start < end
+        assert not source[cursor:start].strip()
+        assert source[start:end] == row["text"]
+        assert 0 < len(_encode(row["text"])) <= limit
+        cursor = end
+    assert not source[cursor:].strip()
+
+
+@pytest.mark.parametrize(
+    "text,limit",
+    [
+        (Path(__file__).read_text(encoding="utf-8"), 64),
+        ("A one.\n\n" + " " * 150 + "B two.\n\nC three.", 6),
+        ("A one.\n\nB two.\n\n" + " " * 150 + "C three.", 6),
+    ],
+    ids=["code", "gap-before-overlap", "gap-after-overlap"],
+)
+def test_overlapping_quotes_advance_in_source_order(text, limit):
+    from server.services.chunking import _encode, split_with_metadata
+
+    rows = split_with_metadata(text, strip_html=False, chunk_size=limit)
+    assert len(rows) > 1
+    prev_start, cursor = -1, 0
+    for row in rows:
+        start, end = row["span"]
+        assert start > prev_start and end > cursor and not text[cursor:start].strip()
+        assert row["text"] == text[start:end]
+        assert len(_encode(row["text"])) <= limit
+        prev_start, cursor = start, end
+    assert not text[cursor:].strip()
+
+
+@pytest.mark.parametrize("size,overlap", [(0, 0), (5, -1)])
+def test_invalid_chunk_parameters(size, overlap):
+    from server.services.chunking import split_with_metadata
+
+    with pytest.raises(ValueError):
+        split_with_metadata("Test text", chunk_size=size, overlap=overlap)
