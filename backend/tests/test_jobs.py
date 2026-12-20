@@ -169,3 +169,83 @@ def test_delete_can_be_retried(monkeypatch, tmp_path):
         assert db.get_docstore().get("42:0")
     assert client.delete("/admin/documents/42").status_code == 200
     assert client.delete("/admin/documents/42").status_code == 404
+
+
+@pytest.mark.parametrize("backend", ["memory", "qdrant"])
+@pytest.mark.parametrize("failure", [None, "upsert", "vector_delete", "file_delete"])
+def test_replay_shorter_split_removes_only_obsolete_chunks(
+    backend, failure, monkeypatch, tmp_path
+):
+    from hashlib import sha256
+
+    from qdrant_client import QdrantClient
+
+    from server import db
+    from server.services import documents
+    from server.services.vectorstore import InMemoryVectorStore, QdrantVS
+
+    monkeypatch.setattr(db.settings, "DOCSTORE_PATH", str(tmp_path))
+    monkeypatch.setattr(documents.settings, "EMBED_PROVIDER", "hash")
+    local = db.get_docstore()
+    if backend == "qdrant":
+        store = QdrantVS.__new__(QdrantVS)
+        store.client = QdrantClient(":memory:")
+        store.collection = "replay"
+        store.dim = 384
+        store._ensure_collection()
+    else:
+        store = InMemoryVectorStore(384)
+    monkeypatch.setattr(documents, "get_vectorstore", lambda: store)
+
+    # 42 and 420 share a numeric prefix. Only 42 is reprocessed.
+    source = "alpha beta gamma"
+    digest = sha256(source.encode()).hexdigest()
+
+    def upload(doc_id):
+        args = (doc_id, f"{doc_id}.txt", source, digest, len(source), "text/plain")
+        if backend == "qdrant":
+            return index_upload.run(*args)["chunks"]
+        return documents.index_document(*args)
+
+    def check_keys(expected):
+        assert set(local.keys()) == expected
+        hits = store.search(documents.get_embeddings().embed(["alpha"])[0], 10)
+        assert {meta["chunk_id"] for meta, _ in hits} == expected
+        for meta, _ in hits:
+            row = local.get(meta["chunk_id"])
+            assert meta["chunk_total"] == row["meta"]["chunk_total"]
+            start, end = meta["span"]
+            assert row["text"] == source[start:end]
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("interrupted")
+
+    def three_chunks(*args, **kwargs):
+        return [
+            {"text": source[a:b], "span": [a, b]}
+            for a, b in [(0, 5), (6, 10), (11, 16)]
+        ]
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(documents, "split_with_metadata", three_chunks)
+            assert upload(42) == upload(420) == 3
+        other = {"420:0", "420:1", "420:2"}
+        check_keys(other | {"42:0", "42:1", "42:2"})
+        if failure:
+            with monkeypatch.context() as patch:
+                target = local if failure == "file_delete" else store
+                patch.setattr(
+                    target, "upsert" if failure == "upsert" else "delete", fail
+                )
+                with pytest.raises(RuntimeError, match="interrupted"):
+                    upload(42)
+            # Missing vector acknowledgements must not erase the retry keys.
+            assert {"42:1", "42:2"}.issubset(local.keys())
+        assert upload(42) == 1
+        assert upload(42) == 1
+        check_keys(other | {"42:0"})
+        assert local.get("42:0")["text"] == source
+    finally:
+        if backend == "qdrant":
+            store.client.close()

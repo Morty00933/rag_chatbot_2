@@ -3,7 +3,7 @@ from typing import Dict, List, Tuple
 from .embeddings import get_embeddings, HashEmbeddings
 from ..core.config import settings
 from .vectorstore import get_vectorstore, QdrantVS
-from .indexing import Indexer
+from .indexing import Indexer, _to_point_id
 from .chunking import split_with_metadata
 from ..db import get_docstore
 
@@ -70,8 +70,17 @@ def index_document(
         chunks.append(rc["text"])
         items_for_store.append((cid, {"meta": meta, "text": rc["text"]}))
 
-    # Поиск возвращает идентификаторы. Для цитат нужен исходный текст.
-    get_docstore().bulk_put(items_for_store)
+    docstore = get_docstore()
+    previous = set(docstore.list_by_document(document_id))
+    obsolete = previous.difference(cid for cid, _ in items_for_store)
 
-    indexer = Indexer(embed, store)
-    return indexer.upsert_chunks(chunks, metas)
+    # Keep the original text available before the corresponding point is searchable.
+    docstore.bulk_put(items_for_store)
+    count = Indexer(embed, store).upsert_chunks(chunks, metas)
+    if obsolete:
+        # A different tokenizer may yield fewer chunks. Keep local IDs until
+        # the vector store confirms deletion so a failed replay can be retried.
+        store.delete([_to_point_id(cid) for cid in obsolete])
+        for cid in obsolete:
+            docstore.delete(cid)
+    return count
