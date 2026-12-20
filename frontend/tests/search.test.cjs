@@ -32,14 +32,51 @@ test('Qwen worker only selects existing sources, can abstain and reports downloa
 
 test('Fixed primary-source labels cover both retrieval methods including misses',()=>{
   const a=benchmark(true), b=benchmark(false)
-  assert.equal(a.rows.length,8)
-  assert.equal(a.hits,5)
-  assert.equal(b.hits,6)
-  assert.equal(a.mrr,5/8)
-  assert.equal(b.mrr,6/8)
+  assert.equal(a.rows.slice(0,8).filter(r=>r.rank===1).length,5)
+  assert.equal(b.rows.slice(0,8).filter(r=>r.rank===1).length,6)
+  assert.equal(a.hits,15)
+  assert.equal(b.hits,18)
+  assert.equal(a.mrr,15/20)
+  assert.equal(b.mrr,18/20)
   assert.equal(a.rows[4].rank,0)
   assert.equal(b.rows[4].rank,1)
-  assert.equal(b.rows.at(-1).rank,0)
+  assert.equal(b.rows[7].rank,0)
+})
+
+test('positive and negative controls count wrong quotes separately from abstentions',()=>{
+  for (const exact of [true,false]) {
+    const result = benchmark(exact)
+    assert.equal(result.answerable,20)
+    assert.equal(result.unanswerable,6)
+    assert.equal(new Set(result.rows.map(r=>r.question)).size,26)
+    assert.equal(result.citations,exact?15:18)
+    assert.equal(result.abstentions,exact?9:6)
+    assert.equal(result.correctAbstentions,4)
+    assert.equal(result.errors,2)
+    assert.equal(result.citations + result.errors + result.abstentions,26)
+    for (const row of result.rows) {
+      if (row.expected) assert.ok(samples.find(s=>s.filename===row.expected)?.text.includes(row.evidence))
+      for (const ref of search(row.question,samples,exact).references) {
+        const doc = samples[ref.document_id]
+        assert.equal(ref.filename,doc.filename)
+        assert.ok(doc.text.includes(ref.context))
+        assert.ok(ref.context.includes(ref.passage))
+        assert.ok(ref.context.startsWith(ref.preview))
+      }
+    }
+  }
+})
+
+test('user uploads preserve exact quotes, Unicode and original line breaks', async()=>{
+  const demo = createDemo()
+  const text = 'А'.repeat(199) + '🍉' + '\r\n\r\n\r\nПеренесите журнал на верхнюю полку.\n \nСтарый журнал хранится отдельно.'
+  await demo.upload(new File([text],'Журнал.md'),()=>{})
+  const {references:[ref]} = await demo.ask('Куда перенести журнал?')
+  assert.equal(ref.filename,'Журнал.md')
+  assert.equal(ref.context,text)
+  assert.ok(ref.preview.endsWith('🍉'))
+  assert.equal(ref.passage,'Перенесите журнал на верхнюю полку.')
+  assert.equal(chunks(text.repeat(23)).join(''),text.repeat(23))
 })
 
 test('each example quotes a source in the correct file', () => {

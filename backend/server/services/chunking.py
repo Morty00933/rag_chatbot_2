@@ -71,6 +71,9 @@ def _split_markdown_sections(
         sections.append((start, end, heading, level))
 
     result: List[Tuple[str, Tuple[int, int], Dict[str, str]]] = []
+    if heads[0].start():
+        prefix = text[: heads[0].start()]
+        result.append((prefix, (0, len(prefix)), {"heading": "", "level": "0"}))
     for start, end, heading, level in sections:
         seg = text[start:end]
         result.append((seg, (start, end), {"heading": heading, "level": level}))
@@ -83,11 +86,10 @@ _SENT_END_RE = re.compile(r"(?<!\b[A-ZА-ЯЁ]\.)(?<=[\.\!\?])\s+(?=[A-ZА-ЯЁ]
 def _split_paragraphs(text: str) -> List[Tuple[str, Tuple[int, int]]]:
     parts: List[Tuple[str, Tuple[int, int]]] = []
     start = 0
-    for block in text.split("\n\n"):
-        s = start
-        e = s + len(block)
-        parts.append((block, (s, e)))
-        start = e + 2
+    for boundary in re.finditer(r"(?:\r?\n){2,}", text):
+        parts.append((text[start : boundary.start()], (start, boundary.start())))
+        start = boundary.end()
+    parts.append((text[start:], (start, len(text))))
     return [p for p in parts if p[0].strip()]
 
 
@@ -97,54 +99,33 @@ def _split_sentences(block: str) -> List[str]:
         return []
     if not re.search(r"[A-ZА-ЯЁ]", block):
         return re.split(r"(?<=[\.\!\?\;])\s+", block)
-    parts = _SENT_END_RE.split(block)
-    merged: List[str] = []
-    buf = ""
-    for p in parts:
-        if not p:
-            continue
-        if len(p) < 40:
-            buf = (buf + " " + p).strip() if buf else p
-        else:
-            if buf:
-                merged.append(buf.strip())
-                buf = ""
-            merged.append(p.strip())
-    if buf:
-        merged.append(buf.strip())
-    return merged
+    return _SENT_END_RE.split(block)
 
 
-def _pack_by_tokens(frags: List[str], chunk_size: int, overlap: int) -> List[str]:
-    chunks: List[str] = []
-    cur_tokens: List[int] = []
-    cur_texts: List[str] = []
-
-    def flush() -> None:
-        if not cur_texts:
-            return
-        text = " ".join(cur_texts).strip()
-        if text:
-            chunks.append(text)
-
+def _pack_by_tokens(
+    source: str, frags: List[str], chunk_size: int, overlap: int
+) -> List[Tuple[int, int]]:
+    """Pack by token cost, but slice from the source to keep the delimiters."""
+    chunks: List[Tuple[int, int]] = []
+    start = end = last_start = size = last_size = 0
     for frag in frags:
-        toks = _encode(frag)
-        if len(cur_tokens) + len(toks) <= chunk_size:
-            cur_tokens.extend(toks)
-            cur_texts.append(frag)
-        else:
-            flush()
-            if overlap > 0 and cur_texts:
-                last = cur_texts[-1]
-                cur_tokens = _encode(last)
-                cur_texts = [last]
+        if not frag:
+            continue
+        pos = source.index(frag, end)
+        cost = len(_encode(frag))
+        if size and size + cost > chunk_size:
+            chunks.append((start, end))
+            if last_size <= overlap and last_size + cost <= chunk_size:
+                start, size = last_start, last_size
             else:
-                cur_tokens = []
-                cur_texts = []
-            cur_tokens.extend(toks)
-            cur_texts.append(frag)
-
-    flush()
+                size = 0
+        if not size:
+            start = pos
+        end = pos + len(frag)
+        last_start, last_size = pos, cost
+        size += cost
+    if end > start:
+        chunks.append((start, end))
     return chunks
 
 
@@ -162,7 +143,7 @@ def split_with_metadata(
 
     if strip_html:
         text = _strip_html(text)
-    text = _normalize_ws(text)
+        text = _normalize_ws(text)
 
     sections: List[Tuple[str, Tuple[int, int], Dict[str, str]]]
     sections = (
@@ -172,7 +153,7 @@ def split_with_metadata(
     )
 
     all_chunks: List[Dict[str, Any]] = []
-    for section_text, (s_start, s_end), meta in sections:
+    for section_text, (s_start, _), meta in sections:
         paras = _split_paragraphs(section_text)
         sentences: List[str] = []
         for para, _ in paras:
@@ -187,14 +168,14 @@ def split_with_metadata(
             else:
                 sentences.extend(_split_sentences(p))
 
-        packed = _pack_by_tokens(sentences, chunk_size=chunk_size, overlap=overlap)
-        for ch in packed:
+        packed = _pack_by_tokens(section_text, sentences, chunk_size, overlap)
+        for start, end in packed:
             all_chunks.append(
                 {
-                    "text": ch,
+                    "text": section_text[start:end],
                     "heading": meta.get("heading", ""),
                     "level": meta.get("level", "0"),
-                    "span": [s_start, s_end],
+                    "span": [s_start + start, s_start + end],
                     "filename": filename or "",
                     "document_id": (
                         int(document_id) if document_id is not None else None

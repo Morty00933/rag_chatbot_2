@@ -49,15 +49,18 @@ export default function Upload({client, demo, close, onBusy}: {
       <input type="search" placeholder="Поиск по имени файла" aria-label="Поиск по имени файла" value={query} onChange={e => setQuery(e.target.value)}/>
       {loading ? <p role="status">Загружаю список…</p> : listError ? <div role="alert">{listError} <button className="link" onClick={() => refresh(x=>x+1)}>Повторить</button></div>
         : !matches.length ? <p>{docs.length ? 'Совпадений нет.' : 'Добавьте первый документ.'}</p> :
-          <table><thead><tr><th>Документ</th><th>Фрагменты</th></tr></thead>
-            <tbody>{matches.map(({filename,chunks},i) => <tr key={i}><td>{filename}</td><td>{chunks}</td></tr>)}</tbody>
+          <table><thead><tr><th>Документ</th><th>Фрагменты</th><th>Статус</th></tr></thead>
+            <tbody>{matches.map(({filename,chunks},i) => <tr key={i}>
+              <td>{filename}</td><td>{chunks}</td><td>{demo ? 'В поиске' : 'Сохранён'}</td>
+            </tr>)}</tbody>
           </table>}
+      {!demo && docs.length>0 && <p className="note">Здесь показаны сохранённые файлы. Подтверждение индексации приходит при загрузке.</p>}
       <button className="link" disabled={progress !== null} onClick={close}>← К диалогу</button>
     </section>
     <section className="reader">
       <div className="paper">
         <h2>Добавить документ</h2>
-        <p>Текстовый файл в UTF-8, от 50 символов. {demo ? 'До 256 КБ. Документ остаётся в памяти вкладки до перезагрузки.' : 'Файл будет отправлен на сервер для индексации.'}</p>
+        <p>Текстовый файл в UTF-8. {demo ? 'От 50 символов до 256 КБ. Документ остаётся в памяти вкладки до перезагрузки.' : 'Файл будет отправлен на сервер для индексации.'}</p>
         <input ref={input} aria-label="Выберите файл" type="file" disabled={progress !== null} onChange={e => {
           setFile(e.target.files?.[0]); setError(''); setSaved(undefined)
         }}/>

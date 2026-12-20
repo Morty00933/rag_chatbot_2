@@ -28,7 +28,8 @@ def index_document(
         document_id=document_id,
         chunk_size=800,
         overlap=120,
-        strip_html=True,
+        # A citation must match the uploaded text, including its line breaks.
+        strip_html=False,
         markdown_aware=True,
     )
     if not rich_chunks:

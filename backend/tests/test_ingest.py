@@ -83,3 +83,26 @@ def test_metadata_written_to_docstore(monkeypatch: pytest.MonkeyPatch, tmp_path:
     assert meta["chunk_total"] == response["chunks"]
     assert meta["document_size"] == len(payload)
     assert meta["content_type"] == "text/markdown"
+
+
+def test_original_offsets_survive_markdown_and_repeated_sentences(
+    monkeypatch, tmp_path
+):
+    from server import db
+
+    client = _client(monkeypatch, tmp_path)
+    text = (
+        "Это вступление до первого заголовка, которое должно сохраниться.\r\n\r\n"
+        "# Отчёт\r\n\r\n- Пункт <номер>\r\n- Пункт &amp; второй.\r\n\r\n"
+        "Приложите чеки за проживание.  Укажите даты отправления.\r\n" * 2
+    )
+    doc = _ingest(client, "receipt.md", text.encode(), "text/markdown")
+    store = db.get_docstore()
+    excerpts = []
+    for chunk_id in store.list_by_document(doc["document_id"]):
+        row = store.get(chunk_id)
+        start, end = row["meta"]["span"]
+        assert row["text"] == text[start:end]
+        excerpts.append(row["text"])
+    assert any("вступление" in s for s in excerpts)
+    assert any("<номер>\r\n- Пункт &amp;" in s for s in excerpts)

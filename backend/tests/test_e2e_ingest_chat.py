@@ -29,7 +29,11 @@ def test_ingest_then_chat(monkeypatch, tmp_path):
     assert data["ok"] is True
     assert data["chunks"] > 0
 
-    q = {"question": "Какой векторный движок используется?", "top_k": 3}
+    q = {
+        "question": "Какой векторный движок используется?",
+        "top_k": 3,
+        "include_context": True,
+    }
     r2 = client.post("/chat", json=q)
     assert r2.status_code == 200, r2.text
     resp = r2.json()
@@ -37,3 +41,7 @@ def test_ingest_then_chat(monkeypatch, tmp_path):
     assert len(resp["references"]) > 0
     assert "Qdrant" in llm.generate.await_args.args[0]
     assert resp["references"][0]["filename"] == "kb.md"
+    for ref in resp["references"]:
+        assert ref["context"] in content.decode("utf-8")
+        assert ref["preview"] in ref["context"]
+        assert ref["context"] in llm.generate.await_args.args[0]

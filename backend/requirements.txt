@@ -18,7 +18,8 @@ slowapi==0.1.9
 prometheus-client==0.21.0
 
 # --- Task Queue ---
-celery==5.4.0
+celery[redis]==5.4.0
+kombu[redis]==5.5.4
 redis==5.0.8
 
 # --- Vector stores / Retrieval ---

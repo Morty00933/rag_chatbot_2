@@ -30,6 +30,8 @@ nav button[aria-pressed=true] { border-color:currentColor; color:var(--blue) }
 .experiment :is(p,li) { margin-top:9px; color:var(--quiet) }
 .experiment button { margin-top:10px; text-align:left }
 .experiment small { display:block; font-size:13px; color:var(--ink) }
+.experiment li { padding:6px 0 }
+.experiment li summary { color:var(--ink); font-weight:500 }
 .experiment blockquote { margin-top:12px; font-size:16px; color:var(--ink) }
 .primary { border-radius:7px; color:white; background:var(--blue); padding:10px 17px; font-weight:600; white-space:nowrap }
 .primary:hover:not(:disabled) { color:white; background:#183ea7 }
@@ -56,7 +58,10 @@ form:focus-within { border-color:var(--blue); box-shadow:0 0 0 2px var(--light) 
 textarea { min-width:0; flex:1; padding:4px; background:transparent; outline:none; resize:vertical; max-height:15rem }
 textarea:focus-visible { outline:none }
 textarea::placeholder,input::placeholder { color:var(--quiet) }
-form .primary { padding:0; font-size:23px; width:42px; height:42px }
+form .primary,.attach { padding:0; font-size:23px; width:44px; height:44px }
+.attach { color:var(--quiet); display:grid; place-items:center; border-radius:6px }
+.attach:hover { background:var(--light) }
+.back-to-chat { display:none }
 .note { font-size:13px; color:var(--quiet); margin-top:12px }
 .source-pane { border-left:1px solid var(--line); min-width:0; background:#f1f4fa }
 .reader { padding:40px clamp(22px,3.8vw,82px); min-width:0; max-width:1000px; margin-inline:auto; overflow-wrap:anywhere }
@@ -76,7 +81,8 @@ mark { background:#ffecab; padding:2px 0; color:inherit }
 .library table { width:100% }
 .library th,.library td { padding:12px 4px; text-align:left; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
 .library th { font-weight:500; color:var(--quiet); font-size:14px }
-.library :is(th,td):last-child { text-align:right; width:110px }
+.library :is(th,td):nth-child(2) { text-align:center; width:94px }
+.library :is(th,td):last-child { text-align:right; width:92px }
 .library :is(th,td):first-child { word-break:break-word }
 @media(max-width:940px) {
   .mode { display:none }
@@ -88,18 +94,26 @@ mark { background:#ffecab; padding:2px 0; color:inherit }
   h1 { font-size:18px; gap:7px }
   h1 svg { width:24px }
   header .primary { font-size:14px; padding:10px 12px }
-  nav { order:3; height:42px; width:100% }
+  nav { order:3; height:44px; width:100% }
+  .cite, .copy, .experiment summary, .toolbar select, header .primary, .examples button, .link { min-height:44px }
+  .cite { min-width:44px }
+  .experiment summary { padding-top:10px }
+  form { gap:4px; padding:8px }
+  .library table { font-size:14px }
+  .library :is(th,td):last-child { width:76px }
+  .library :is(th,td):nth-child(2) { width:90px }
   .desk { display:block; min-height:auto }
   .workspace,.reader { padding:22px 18px }
   .conversation { padding:24px 0 30px }
   .question { margin-bottom:24px }
   .source-pane { border:0 }
+  .back-to-chat { display:block; position:sticky; top:0; z-index:1; text-align:left; color:var(--blue); background:white; border-block:1px solid var(--line); padding:12px 18px; width:100% }
+  mark,.paper { scroll-margin-top:64px }
   .reader-label { margin-bottom:15px }
   .paper { padding:21px }
   .paper h2 { margin-bottom:16px; padding-bottom:16px; font-size:22px }
   blockquote { font-size:17px }
   .reader.blank { display:none }
-  .examples button { min-height:36px }
 }
 @media(max-width:360px) {
   header { padding-inline:12px }

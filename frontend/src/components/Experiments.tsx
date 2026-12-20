@@ -8,14 +8,21 @@ const prefixes = benchmark(false)
 export function Recall() {
   return <details className="experiment">
     <summary>Сравнить поиск · {exact.rows.length} вопросов</summary>
-    <p>Проверяю, какой файл оказался первым. Для каждого вопроса заранее выбран один основной документ. Пользовательские файлы в проверку не входят.</p>
+    <p>Для {exact.answerable} вопросов заданы документ и ключевая фраза. Ещё на {exact.unanswerable} вопросов в четырёх учебных файлах нет ответа. Тест проверяет поиск по словам без Qwen, Qdrant и ваших файлов.</p>
     {[exact,prefixes].map((r,i)=><p key={i}>
-      <strong>{i ? 'Начала слов' : 'Целые слова'}</strong> · {r.hits} из {r.rows.length} на первом месте · MRR {r.mrr.toFixed(2).replace('.',',')}
+      <strong>{i ? 'Начала слов' : 'Целые слова'}</strong> · нужный файл первым {r.hits}/{r.answerable} · MRR {r.mrr.toFixed(2).replace('.',',')}
+      <br/>Верных цитат — {r.citations}, ошибочных — {r.errors}. Отказов — {r.abstentions}, из них обоснованных — {r.correctAbstentions}.
     </p>)}
-    <p>MRR — среднее обратной позиции. Первое место даёт 1, второе ½, пропуск 0. Ниже позиции при точном поиске и при поиске по началу слова.</p>
-    <ol>{exact.rows.map((r,i)=><li key={r.question}>{r.question}
-      <small>{r.expected} · {r.rank||'пропуск'} → {prefixes.rows[i].rank||'пропуск'}</small>
-    </li>)}</ol>
+    <p>Для MRR берём вопросы с ответом. Первое место даёт 1, второе ½, пропуск 0. Ниже можно сверить первые цитаты двух способов поиска.</p>
+    <ol>{exact.rows.map((r,i)=><li key={r.question}><details>
+      <summary>{r.question}</summary>
+      <small>{r.expected ? 'Ожидается ' + r.expected + ' · «' + r.evidence + '»' : 'Ожидается отказ'}</small>
+      {[r, prefixes.rows[i]].map((row,method)=><small key={method}>
+        {method ? 'Начала слов' : 'Целые слова'} · {row.found
+          ? (row.correct ? 'верно' : 'ошибка') + ' · ' + row.found + ' · «' + row.quote + '»'
+          : row.expected ? 'пропуск' : 'верный отказ'}
+      </small>)}
+    </details></li>)}</ol>
   </details>
 }
 

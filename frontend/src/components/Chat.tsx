@@ -55,8 +55,10 @@ export default function Chat({client,demo,openLibrary}: {client: Client, demo: b
   const [source,setSource] = useState(0)
   const reader = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const origin = useRef<{button: HTMLButtonElement, top: number}>()
 
   function view(item?: ChatEntry) {
+    origin.current = undefined
     setEntry(item)
     setSource(0)
     setError('')
@@ -64,10 +66,26 @@ export default function Chat({client,demo,openLibrary}: {client: Client, demo: b
     setQ('')
     if (!item) input.current?.focus()
   }
-  function select(index: number) {
+  function select(index: number, button: HTMLButtonElement) {
+    origin.current = {button, top: button.getBoundingClientRect().top}
     setSource(index)
-    reader.current?.scrollIntoView({block:'nearest'})
-    reader.current?.focus({preventScroll:true})
+    requestAnimationFrame(() => {
+      const pane = reader.current
+      if (!pane || !origin.current) return
+      pane.focus({preventScroll:true})
+      const target = pane.querySelector('mark') ?? pane.querySelector('.paper') ?? pane
+      target.scrollIntoView({block:'nearest'})
+      if (target.getBoundingClientRect().top < 54) target.scrollIntoView({block:'start'})
+    })
+  }
+  function returnToChat() {
+    const previous = origin.current
+    if (!previous?.button.isConnected) {
+      input.current?.focus()
+      return
+    }
+    previous.button.focus({preventScroll:true})
+    window.scrollBy(0, previous.button.getBoundingClientRect().top - previous.top)
   }
   async function ask(value: string) {
     const question = value.trim()
@@ -118,15 +136,16 @@ export default function Chat({client,demo,openLibrary}: {client: Client, demo: b
         {entry && <>
           <div className="question">{entry.question}</div>
           <div className="eyebrow">{demo ? 'Поиск по тексту' : 'Ответ модели'}</div>
-          <div className="answer">{entry.answer.split(/(\[\d+\])/).map((text,index) => {
+          <div className="answer">{(demo ? entry.answer.split(/(\[1\])$/) : entry.answer.split(/(\[\d+\])/)).map((text,index) => {
             const n = /^\[(\d+)\]$/.exec(text)
             const i = n ? Number(n[1])-1 : -1
-            return entry.references[i] ? <button className="cite" key={index} onClick={() => select(i)}>{text}</button> : text
+            return entry.references[i] ? <button className="cite" key={index} aria-controls="reader"
+              onClick={e => select(i,e.currentTarget)}>{text}</button> : text
           })}</div>
           {entry.references.length > 0 && <div className="sources">
             <h3>Источники поиска · {entry.references.length}</h3>
             {entry.references.map((ref,i) =>
-              <button key={i} aria-pressed={i===source} onClick={() => select(i)}>
+              <button key={i} aria-pressed={i===source} aria-controls="reader" onClick={e => select(i,e.currentTarget)}>
                 <span>[{i+1}]</span> {ref.filename || 'Имя файла неизвестно'} <span>↗</span>
               </button>)}
           </div>}
@@ -139,6 +158,11 @@ export default function Chat({client,demo,openLibrary}: {client: Client, demo: b
         {demo && <div className="examples">{examples.filter(q=>q !== entry?.question).map(question =>
           <button key={question} disabled={pending} onClick={()=>ask(question)}>{question}</button>)}</div>}
         <form onSubmit={e=>{e.preventDefault(); ask(q)}}>
+          <button type="button" className="attach" title="Открыть библиотеку и загрузить файл" aria-label="Добавить документ" onClick={openLibrary}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" aria-hidden="true">
+              <path d="M20 11L11 20a6 6 0 0 1-8-9l9-9a4 4 0 0 1 6 6L9 17a2 2 0 0 1-3-3l8-8"/>
+            </svg>
+          </button>
           <textarea aria-label="Вопрос" ref={input} rows={2} placeholder="Задайте вопрос по документам"
             value={q} disabled={pending} onChange={e=>setQ(e.target.value)}
             onKeyDown={e=>{ if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){ e.preventDefault(); ask(q) } }}/>
@@ -147,7 +171,8 @@ export default function Chat({client,demo,openLibrary}: {client: Client, demo: b
         <div className="note">{demo ? 'Поиск на устройстве. Документы и история очищаются при перезагрузке.' : 'Вопросы, ответы и превью сохраняются в этом браузере.'}</div>
       </div>
     </section>
-    <div className="source-pane" tabIndex={-1} ref={reader}>
+    <div id="reader" className="source-pane" tabIndex={-1} ref={reader}>
+      {entry?.references[source] && <button className="back-to-chat" onClick={returnToChat}>← К диалогу</button>}
       <Reader source={entry?.references[source]} index={source} demo={demo}/>
     </div>
   </main>

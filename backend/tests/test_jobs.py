@@ -12,6 +12,23 @@ client = TestClient(app)
 files = {"file": ("sample.md", b"sample", "text/plain")}
 
 
+def test_real_redis_transport_loads_before_publish(monkeypatch):
+    """Keep Kombu's driver compatibility check, stub only the network ping."""
+    from kombu import Connection
+    from redis import Redis
+
+    calls = []
+
+    def ping(client):
+        calls.append(client)
+        return True
+
+    monkeypatch.setattr(Redis, "ping", ping)
+    with Connection("redis://127.0.0.1:1/0", connect_timeout=1) as broker:
+        broker.connect()
+        assert calls
+
+
 def test_enqueue_and_status(monkeypatch):
     identifier = str(uuid4())
     monkeypatch.setattr(ingest.settings, "VECTOR_BACKEND", "qdrant")

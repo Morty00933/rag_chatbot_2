@@ -37,22 +37,22 @@ function terms(value: string, exact = false) {
 
 export function chunks(text: string) {
   const blocks: string[] = []
-  let current = ''
-  for (const paragraph of text.split(/\n\s*\n/)) {
-    if (current && current.length + paragraph.length + 2 > 900) {
-      blocks.push(current)
-      current = ''
-    }
-    const symbols = Array.from(paragraph)
-    for (let i = 0; i < symbols.length; i += 900) {
-      if (i) {
-        blocks.push(current)
-        current = ''
+  // Keep the original separators. A reconstructed paragraph may change the source.
+  const chars = Array.from(text)
+  let start = 0
+  while (start < chars.length) {
+    let end = Math.min(start + 900, chars.length)
+    if (end < chars.length) {
+      for (let i = end - 1; i > start; i--) {
+        if (chars[i] === '\n' && (chars[i-1] === '\n' || (chars[i-1] === '\r' && chars[i-2] === '\n'))) {
+          end = i + 1
+          break
+        }
       }
-      current += (current ? '\n\n' : '') + symbols.slice(i, i + 900).join('')
     }
+    blocks.push(chars.slice(start, end).join(''))
+    start = end
   }
-  if (current) blocks.push(current)
   return blocks
 }
 
@@ -62,7 +62,7 @@ export function search(question: string, library: DocumentText[], exact = false)
   library.forEach(({text, filename}, document_id) => {
     chunks(text).forEach((context, chunk_ord) => {
       let passage = '', score = 0
-      for (const line of context.split('\n')) {
+      for (const line of context.split(/[\r\n]/)) {
         if (/^(?:#{1,6}\s|\d+\.\s)/.test(line) && line.length < 45 && context.includes('\n')) continue
         for (const sentence of line.split(/(?<=[.!?])\s+/)) {
           const words = terms(sentence, exact)
@@ -73,7 +73,7 @@ export function search(question: string, library: DocumentText[], exact = false)
           }
         }
       }
-      if (score >= .5) ranked.push({document_id, filename, chunk_ord, context, preview: context.slice(0, 200), passage, score})
+      if (score >= .5) ranked.push({document_id, filename, chunk_ord, context, preview: Array.from(context).slice(0, 200).join(''), passage, score})
     })
   })
   const references = ranked.sort((a,b) => b.score - a.score).slice(0, 6)
@@ -83,26 +83,58 @@ export function search(question: string, library: DocumentText[], exact = false)
   }
 }
 
-// Fixed relevance judgements for the question, not the ranking from the retriever.
-export const cases: [string, string][] = [
-  [examples[0], 'Командировки.md'], [examples[1], 'Отпуска.md'],
-  [examples[2], 'Расходы.txt'], [examples[3], 'Обучение.txt'],
-  ['Какими билетами подтвердить проезд?', 'Расходы.txt'],
-  ['Согласование отпуска', 'Отпуска.md'],
-  ['Кому передать конспекты?', 'Обучение.txt'],
-  ['Как получить деньги за такси?', 'Расходы.txt'],
+// Each label identifies both the primary file and the part that answers the question.
+// Missing labels are deliberate negative controls. Search never sees the labels.
+type Case = [question: string, file: string, evidence: string] | [question: string, file: null]
+export const cases: Case[] = [
+  [examples[0], 'Командировки.md', 'трёх рабочих дней'],
+  [examples[1], 'Отпуска.md', 'новые даты в заявке'],
+  [examples[2], 'Расходы.txt', 'маршрута и даты отправления'],
+  [examples[3], 'Обучение.txt', 'руководитель отдела'],
+  ['Какими билетами подтвердить проезд?', 'Расходы.txt', 'маршрута и даты отправления'],
+  ['Согласование отпуска', 'Отпуска.md', 'согласуйте их с руководителем'],
+  ['Кому передать конспекты?', 'Обучение.txt', 'с командой'],
+  ['Как получить деньги за такси?', 'Расходы.txt', 'электронный чек'],
+  ['Где оформить заявку на поездку?', 'Командировки.md', 'в календаре поездок'],
+  ['С кем согласовать маршрут поездки?', 'Командировки.md', 'маршрут с руководителем'],
+  ['Подойдёт электронный билет на поезд?', 'Командировки.md', 'подойдёт электронный билет'],
+  ['Нужны ли чеки за проживание?', 'Командировки.md', 'чеки за проживание'],
+  ['Где выбрать даты отпуска?', 'Отпуска.md', 'в календаре'],
+  ['Чьего подтверждения дождаться при переносе отпуска?', 'Отпуска.md', 'подтверждения руководителя'],
+  ['Кому придёт обновлённое приглашение?', 'Отпуска.md', 'Коллегам'],
+  ['Какой чек приложить к заявке на такси?', 'Расходы.txt', 'электронный чек'],
+  ['Надо ли пояснить цель поездки на такси?', 'Расходы.txt', 'поясните цель поездки'],
+  ['Где указать стоимость курса?', 'Обучение.txt', 'В форме'],
+  ['Указывать ли даты занятий в форме?', 'Обучение.txt', 'даты занятий'],
+  ['Когда поделиться конспектом с командой?', 'Обучение.txt', 'ближайшей встрече'],
+  ['Какая сумма суточных за рубежом?', null],
+  ['Как восстановить пароль от почты?', null],
+  ['Где хранится архив чеков за проживание?', null],
+  ['Когда выдают зарплату?', null],
+  ['Кто оплачивает обучение?', null],
+  ['Какой лимит на такси?', null],
 ]
 
 export function benchmark(exact: boolean) {
-  const rows = cases.map(([question,expected]) => {
+  const rows = cases.map(([question,expected,evidence]) => {
     const sources = search(question, samples, exact).references
     const rank = sources.findIndex(s=>s.filename===expected)+1
-    return {question,expected,rank,found:sources[0]?.filename}
+    const first = sources[0]
+    const correct = rank === 1 && !!evidence && !!first.passage?.includes(evidence)
+    return {question, expected, evidence, rank, found:first?.filename, quote:first?.passage, correct}
   })
+  const positives = rows.filter(r=>r.expected !== null)
+  const negatives = rows.filter(r=>r.expected === null)
   return {
     rows,
-    hits: rows.filter(r=>r.rank===1).length,
-    mrr: rows.reduce((sum,r)=>sum+(r.rank ? 1/r.rank : 0),0)/rows.length,
+    answerable: positives.length,
+    hits: positives.filter(r=>r.rank===1).length,
+    mrr: positives.reduce((sum,r)=>sum+(r.rank ? 1/r.rank : 0),0)/positives.length,
+    citations: positives.filter(r=>r.correct).length,
+    errors: rows.filter(r=>r.found && !r.correct).length,
+    abstentions: rows.filter(r=>!r.found).length,
+    unanswerable: negatives.length,
+    correctAbstentions: negatives.filter(r=>!r.found).length,
   }
 }
 
@@ -116,7 +148,7 @@ export function createDemo(): Client {
       if (file.size > 256 * 1024) throw Error('Для демо нужен файл до 256 КБ.')
       let text: string
       try {
-        text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()).replace(/\r\n?/g, '\n').trim()
+        text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()).trim()
       } catch {
         throw Error('Не удалось прочитать файл. Проверьте кодировку UTF-8.')
       }
